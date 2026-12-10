@@ -109,6 +109,10 @@ def behaviour(row: Any) -> Dict[str, Any]:
         "ip_endpoint": row["ip_endpoint"],
         "ip_reuse_days": int(row["ip_reuse_days"]),
         "keep_profiles": bool(row["keep_profiles"]),
+        # ip check (score de riesgo)
+        "ip_check_enabled": bool(row["ip_check_enabled"]),
+        "ip_check_max_score": float(row["ip_check_max_score"]),
+        "ip_check_proxies": json.loads(row["ip_check_proxies"] or "[]"),
         "inject_fbclid": bool(row["inject_fbclid"]),
         "scroll_target": (row["scroll_target"] or "").strip(),
         "scripts_pre": json.loads(row["scripts_pre"] or "[]"),

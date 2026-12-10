@@ -108,6 +108,10 @@ def config_from_form() -> Dict[str, Any]:
         "click_prob": _number("click_prob", 0, lo=0, hi=100),
         "ip_reuse_days": int(_number("ip_reuse_days", 2, lo=0, integer=True)),
         "keep_profiles": 1 if request.form.get("keep_profiles") else 0,
+        "ip_check_enabled": 1 if request.form.get("ip_check_enabled") else 0,
+        "ip_check_max_score": _number("ip_check_max_score", 30, lo=0, hi=100),
+        "ip_check_proxies": json.dumps(
+            csv_list(request.form.get("ip_check_proxies", ""))),
     }
     if not columns["proxy_template"]:
         flash("La plantilla de proxy es obligatoria (usa {country}/{session} para que el nucleo rote).")
@@ -181,6 +185,9 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
         "allow_domains": as_csv("allow_domains"),
         "blocked_patterns": as_csv("blocked_patterns"),
         "ip_endpoint": text("ip_endpoint", "https://api.ipify.org/?format=json"),
+        "ip_check_enabled": bool(num("ip_check_enabled", 0)),
+        "ip_check_max_score": num("ip_check_max_score", 30),
+        "ip_check_proxies": as_csv("ip_check_proxies"),
         "scripts_pre": as_csv("scripts_pre"),
         "scripts_post": as_csv("scripts_post"),
         "scroll_target": text("scroll_target", ""),

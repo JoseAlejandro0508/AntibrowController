@@ -24,9 +24,9 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from . import mapping, rotors
+from . import ipcheck, mapping, rotors
 from .db import db
 
 # cap de intentos totales del job: vistas validas * esto + colchon.
@@ -79,6 +79,7 @@ class _JobHandle:
         self.behaviour: Dict[str, Any] = {}
         self.mobile: Any = None
         self.picker: Optional[rotors.HumanUrlPicker] = None
+        self.ip_lookup: Optional[Callable[[str], Dict[str, Any]]] = None
 
     def ticket(self) -> bool:
         """True si este worker puede intentar una vista mas."""
@@ -156,7 +157,8 @@ class JobRunner:
                 "SELECT COUNT(*) c FROM view_log WHERE job_id = ?",
                 (job_id,)).fetchone()["c"]
             skipped = conn.execute(
-                "SELECT COUNT(*) c FROM event WHERE job_id = ? AND kind = 'ip_skip'",
+                "SELECT COUNT(*) c FROM event WHERE job_id = ? AND kind IN"
+                " ('ip_skip', 'ip_risk', 'ip_blacklisted')",
                 (job_id,)).fetchone()["c"]
             errors = conn.execute(
                 "SELECT COUNT(*) c FROM event WHERE job_id = ? AND level = 'error'",
@@ -205,6 +207,14 @@ class JobRunner:
         handle.mobile = MobileAntiBrow(**kwargs)
         handle.behaviour = params
         handle.picker = rotors.HumanUrlPicker(params["urls"])
+
+        # ip check por job: un checker reutiliza la rotacion de proxys
+        if params["ip_check_enabled"]:
+            handle.ip_lookup = ipcheck.make_lookup(params["ip_check_proxies"])
+            if not params["ip_check_proxies"]:
+                log_event(job_id, level="warn", kind="ip_check",
+                          detail="checker sin proxies propios: consultas "
+                                  "directas a ipscore.me (solo pruebas)")
 
         log_event(job_id, kind="job_start", level="info",
                   detail="job lanzado: {0} vistas objetivo, {1} workers".format(
@@ -330,6 +340,35 @@ class JobRunner:
                           detail="ip ya usada en {0} dias — vista descartada".format(
                               cfg["ip_reuse_days"]))
                 return  # no cuenta como vista ni como error
+
+            # 2b. ip check: score de riesgo con cache-first (ver ipcheck.py)
+            if cfg["ip_check_enabled"] and ip:
+                result = ipcheck.evaluate(
+                    ip, cfg["ip_check_max_score"], handle.ip_lookup)
+                if result["verdict"] == "risk":
+                    handle.mark_skip()
+                    log_event(
+                        handle.job_id, worker, level="skip",
+                        kind="ip_blacklisted" if result["cached"] else "ip_risk",
+                        ip=ip, country=country or "",
+                        detail=("ip en base de riesgo (cache, score {0}) — sin "
+                                "consultar, sesion cerrada".format(result["score"])
+                                if result["cached"] else
+                                "score {0} > umbral {1} — ip guardada como "
+                                "riesgo, sesion cerrada".format(
+                                    result["score"], cfg["ip_check_max_score"])))
+                    return  # cerrada en el finally; proxima iteracion
+                if result["verdict"] == "unknown":
+                    log_event(handle.job_id, worker, level="warn",
+                              kind="ip_check", ip=ip,
+                              detail="check fallo, la vista sigue sin score: "
+                                     "{0}".format(result["error"]))
+                else:
+                    log_event(handle.job_id, worker, kind="ip_score", ip=ip,
+                              country=country or "",
+                              detail="score {0} <= {1} ({2}) — ok".format(
+                                  result["score"], cfg["ip_check_max_score"],
+                                  result["level"] or "sin nivel"))
 
             # 3. URL destino + fbclid
             url = handle.picker.choose()

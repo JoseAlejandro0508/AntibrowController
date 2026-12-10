@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS config (
   blocked_patterns TEXT NOT NULL DEFAULT '[]', -- JSON array -> abort pre-red
   ip_endpoint TEXT NOT NULL DEFAULT 'https://api.ipify.org/?format=json',
 
+  -- ip check (score de riesgo via ipscore)
+  ip_check_enabled INTEGER NOT NULL DEFAULT 0,
+  ip_check_max_score REAL NOT NULL DEFAULT 30, -- score <= umbral: valida
+  ip_check_proxies TEXT NOT NULL DEFAULT '[]', -- JSON array: proxies del checker
+
   -- comportamiento en pagina
   scripts_pre TEXT NOT NULL DEFAULT '[]',   -- nombres de scripts/*.js
   scripts_post TEXT NOT NULL DEFAULT '[]',
@@ -108,3 +113,18 @@ CREATE TABLE IF NOT EXISTS view_log (
   created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_viewlog_ip ON view_log(ip, domain, created);
+
+-- Cache de IPs con su score (la "base de IPs de riesgo"):
+-- * risk=1  -> marcada de riesgo: NUNCA se re-consulta el checker
+--              (riesgo es riesgo); el skip por cache es gratis.
+-- * risk=0  -> buen score: se re-comprueba en la proxima visita porque
+--              el score cambia con el tiempo.
+-- * hits    -> cuantas veces aparecio en sesiones (info reutilizable).
+CREATE TABLE IF NOT EXISTS ip_cache (
+  ip TEXT PRIMARY KEY,
+  score REAL NOT NULL,
+  risk INTEGER NOT NULL DEFAULT 0,
+  level TEXT NOT NULL DEFAULT '',
+  hits INTEGER NOT NULL DEFAULT 0,
+  checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

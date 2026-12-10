@@ -2,3 +2,5 @@ flask>=3.0
 pytest>=8.0
 # el nucleo va instalado desde el repo hermano (editable):
 #   pip install -e ../antibrow-mobile
+# el checker de IPs (score de riesgo) desde el otro repo hermano:
+#   pip install -e ../IpCheckerApi

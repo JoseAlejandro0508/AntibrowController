@@ -48,11 +48,13 @@ def test_job_stats_cuenta_por_kind(tmp_db):
             (job_id, 1, "a.com", "5.5.5.5", "us", "ua", "p", "chrome_facebook"))
 
     log_event(job_id, "w1", level="skip", kind="ip_skip", detail="repetida")
+    log_event(job_id, "w1", level="skip", kind="ip_risk", detail="score alto")
+    log_event(job_id, "w2", level="skip", kind="ip_blacklisted", detail="cache")
     log_event(job_id, "w1", level="error", kind="error", detail="boom")
 
     stats = JobRunner().job_stats(job_id)
     assert stats["views"] == 1
-    assert stats["skipped"] == 1
+    assert stats["skipped"] == 3  # repetidas + riesgo + cache cuentan todas
     assert stats["errors"] == 1
     assert stats["status"] == "running"  # nunca se cerro
     assert stats["running"] is True
