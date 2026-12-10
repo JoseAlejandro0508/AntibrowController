@@ -52,12 +52,43 @@ def parse_countries(codes_csv: str, weights_raw: str) -> Dict[str, float]:
     return weights
 
 
+def _normalize_proxy_url(resolved: str) -> str:
+    """Formato Host:Port de NodeMaven -> URL de protocolo.
+
+    La doc de NodeMaven documenta dos formatos con los mismos 4 valores:
+    ``host:port:username:password`` y ``http://username:password@host:port``.
+    El nucleo y el controller usan el SEGUNDO; si el usuario pega el
+    primero, se convierte aca — idempotente, y si no matchea el patron
+    (host con puerto numerico + username + password) se devuelve tal
+    cual para que el launch de su error claro de siempre.
+
+    Limitacion documentada: user/pass CON dos puntos internos no se
+    cubren (NodeMaven no los usa — sus parametros van con guiones).
+    """
+    raw = (resolved or "").strip()
+    if "://" in raw:
+        return raw  # ya es URL
+    try:
+        username_part, password = raw.rsplit(":", 1)
+        host, port, username = username_part.split(":", 2)
+    except ValueError:
+        return raw  # no son 4 partes: no es formato host:port
+    if not (host and port.isdigit() and username):
+        return raw  # patron no convencible: que lo valide el launch
+    return "http://{0}:{1}@{2}:{3}".format(username, password, host, port)
+
+
 def resolve_proxy(template: str, user: str, pass_: str, host: str) -> str:
-    """Sustituye placeholders del proveedor; {country}/{session} intactos."""
+    """Sustituye placeholders del proveedor; {country}/{session} intactos.
+
+    Acepta plantillas en URL (http://...@...) o en formato Host:Port
+    de NodeMaven (gate:port:user-...:pass) — este ultimo se normaliza
+    a URL al final (idempotente).
+    """
     out = template.strip()
     out = out.replace("{user}", user or "").replace("{pass}", pass_ or "")
     out = out.replace("{host}", host or "").replace("{ip}", host or "")
-    return out
+    return _normalize_proxy_url(out)
 
 
 # ----------------------------------------------------------------------

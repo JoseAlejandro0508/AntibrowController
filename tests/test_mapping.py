@@ -78,6 +78,52 @@ def test_resolve_proxy_ip_alias():
     assert out == "http://u:p@1.2.3.4:8080"
 
 
+# ----------------------------------------------------------------------
+# normalizacion: formato Host:Port de NodeMaven -> URL
+# ----------------------------------------------------------------------
+def test_nodemaven_host_port_se_normaliza_a_url():
+    # formato doc: gate:port:USERNAME-parametros:PASSWORD
+    out = resolve_proxy(
+        "gate.nodemaven.com:8080:{user}-country-{country}-sid-{session}"
+        "-filter-medium:{pass}",
+        "MINODE", "CLAVE", "")  # host va pegado en el template, sin placeholder
+    assert out == ("http://MINODE-country-{country}-sid-{session}"
+                   "-filter-medium:CLAVE@gate.nodemaven.com:8080")
+    # los placeholders del nucleo siguen intactos
+    assert "{country}" in out and "{session}" in out
+
+
+def test_nodemaven_host_port_con_placeholders_de_4_campos():
+    out = resolve_proxy(
+        "{host}:8080:{user}-country-{country}-sid-{session}:{pass}",
+        "MINODE", "CLAVE", "gate.nodemaven.com")
+    assert out == ("http://MINODE-country-{country}-sid-{session}"
+                   ":CLAVE@gate.nodemaven.com:8080")
+
+
+def test_urls_ya_en_formato_url_quedan_iguales():
+    # sin placeholders: sustitucion no toca nada
+    assert resolve_proxy("http://u:p@g:1", "u", "p", "g:1") == "http://u:p@g:1"
+    assert resolve_proxy("socks5://u:p@h:1080", "u", "p", "h") == \
+        "socks5://u:p@h:1080"
+    # con placeholders: se sustituyen y el formato URL se conserva
+    assert resolve_proxy("http://{user}:{pass}@{host}", "u", "p", "g:1") == \
+        "http://u:p@g:1"
+
+
+def test_patron_no_convencible_pasa_tal_cual():
+    # sin puerto numerico o sin 4 partes: el launch dara el error claro
+    assert resolve_proxy("no-soy-un-proxy", "u", "p", "h") == "no-soy-un-proxy"
+    assert resolve_proxy("g:abc:u:p", "u", "p", "h") == "g:abc:u:p"
+    assert resolve_proxy("gate:8080:solo-user", "u", "p", "h") == \
+        "gate:8080:solo-user"
+
+
+def test_password_vacia_en_host_port_los_cubre():
+    out = resolve_proxy("gate.nodemaven.com:8080:USER:", "", "", "")
+    assert out == "http://USER:@gate.nodemaven.com:8080"
+
+
 def test_csv_list_limpia_y_deduplica():
     assert csv_list("a.com, b.com,, a.com\n c.com") == ["a.com", "b.com", "c.com"]
     assert csv_list("") == []
