@@ -271,6 +271,8 @@ desde routing_log, pasteles SVG y ajustes globales.
   cambio de cero fragilidad.
 - **Perfiles descartables**: cada vista crea y borra su perfil por
   defecto (opción de conservarlos en la config).
-- **El esquema no se migra solo**: si cambiás `schema.sql` con datos
-  que querés conservar, migrá a mano (v1 borra y recrea: `del
-  instance\antibrow.sqlite`).
+- **Migración de esquema automática y NO destructiva**: `init_db` crea
+  tablas faltantes (`CREATE IF NOT EXISTS`) y agrega columnas nuevas
+  por `ALTER TABLE` (lista explícita `MIGRATIONS` en `db.py`). La DB
+  **nunca** se borra para evolucionar el esquema — aprendido por
+  incidente real: la regla es dura, la persistencia es la feature.
