@@ -14,7 +14,9 @@ Todo server-side y sin dependencias:
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from .db import db
 
 
 # ----------------------------------------------------------------------
@@ -53,8 +55,10 @@ def format_bytes(value: float) -> str:
 # pastel SVG (server-side, cero deps)
 # ----------------------------------------------------------------------
 _PALETTE = (
-    "#4f8cff", "#3ecf8e", "#f0b429", "#ff6b6b", "#9b6bff",
-    "#2dd4bf", "#f97316", "#ec4899", "#84cc16", "#64748b",
+    "oklch(0.68 0.155 258)", "oklch(0.76 0.155 155)", "oklch(0.8 0.135 80)",
+    "oklch(0.68 0.185 25)", "oklch(0.72 0.13 310)", "oklch(0.75 0.12 195)",
+    "oklch(0.78 0.15 45)", "oklch(0.7 0.14 340)", "oklch(0.74 0.14 130)",
+    "oklch(0.66 0.02 258)",
 )
 
 
@@ -73,8 +77,8 @@ def pie_svg(data: Dict[str, float], *, size: int = 220,
         return (
             '<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"'
             ' viewBox="0 0 {w} {h}"><circle cx="{c}" cy="{c}" r="{r}"'
-            ' fill="none" stroke="#2a3345" stroke-width="34"/>'
-            '<text x="{c}" y="{c}" fill="#7d8aa0" font-size="13"'
+            ' fill="none" stroke="oklch(0.29 0.02 258)" stroke-width="34"/>'
+            '<text x="{c}" y="{c}" fill="oklch(0.5 0.013 258)" font-size="13"'
             ' text-anchor="middle" font-family="sans-serif">sin datos</text>'
             '</svg>'.format(w=width, h=height, c=size // 2, r=size // 2 - 20))
 
@@ -100,8 +104,8 @@ def pie_svg(data: Dict[str, float], *, size: int = 220,
                     a=seg_len, gap=circumference - seg_len, off=-offset))
         legend.append(
             '<rect x="{x}" y="{y}" width="12" height="12" rx="3" fill="{color}"/>'
-            '<text x="{tx}" y="{ty2}" fill="#dbe2f0" font-size="13"'
-            ' font-family="sans-serif">{label} — {pct:.1f}%</text>'.format(
+            '<text x="{tx}" y="{ty2}" fill="oklch(0.93 0.008 258)"'
+            ' font-size="13" font-family="sans-serif">{label} — {pct:.1f}%</text>'.format(
                 x=size + 26, y=14 + index * 26 + 4, color=color,
                 tx=size + 46, ty2=14 + index * 26 + 15,
                 label=_escape(label), pct=fraction * 100))
@@ -110,10 +114,10 @@ def pie_svg(data: Dict[str, float], *, size: int = 220,
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"'
         ' viewBox="0 0 {w} {h}">'
-        '<text x="{c}" y="{cy}" fill="#dbe2f0" font-size="15"'
+        '<text x="{c}" y="{cy}" fill="oklch(0.93 0.008 258)" font-size="15"'
         ' font-weight="700" text-anchor="middle"'
         ' font-family="sans-serif">{total}</text>'
-        '<text x="{c}" y="{cy2}" fill="#7d8aa0" font-size="11"'
+        '<text x="{c}" y="{cy2}" fill="oklch(0.5 0.013 258)" font-size="11"'
         ' text-anchor="middle" font-family="sans-serif">{title}</text>'
         '{arcs}{legend}</svg>'.format(
             w=width, h=height, c=center, cy=center - 4, cy2=center + 14,

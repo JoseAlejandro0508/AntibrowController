@@ -3,16 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}AntiBrow Controller{% endblock %}</title>
+  <meta name="theme-color" content="#12151f">
+  <title>{% block title %}antibrow·controller{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2312151f'/%3E%3Cpath d='M8 20 L14 12 L18 16 L24 9' stroke='%236ea1ff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='9' r='2.6' fill='%236ea1ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Spline+Sans+Mono:wght@400..700&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <nav class="nav">
-  <a class="brand" href="{{ url_for('web.dashboard') }}">⚡ antibrow<span>·controller</span></a>
+  <a class="brand" href="{{ url_for('web.dashboard') }}">
+    <span><span class="tick">▸</span>ANTIBROW</span><small>controller</small>
+  </a>
   {% if g.user %}
     <div class="nav-right">
-      <span class="who">{{ g.user['username'] }}</span>
-      <a class="btn small ghost" href="{{ url_for('auth.logout') }}">Salir</a>
+      <span class="nav-link" style="cursor:default;" aria-label="estado del sistema">
+        <span class="sysdot {{ 'idle' if not g.active_jobs else '' }}"></span>
+        <span class="mono">{{ g.active_jobs }} job{{ '' if g.active_jobs == 1 else 's' }}</span>
+      </span>
+      <a class="nav-link" href="{{ url_for('web.dashboard') }}">panel</a>
+      <a class="nav-link" href="{{ url_for('web.stats_global') }}">stats</a>
+      <a class="nav-link" href="{{ url_for('web.settings_page') }}">ajustes</a>
+      <a class="nav-link who" href="{{ url_for('auth.logout') }}"><span class="who"><b>{{ g.user['username'] }}</b> · salir</span></a>
     </div>
   {% endif %}
 </nav>

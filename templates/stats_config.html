@@ -1,45 +1,50 @@
 {% extends 'base.html' %}
-{% block title %}Estadísticas · {{ config['name'] }} · AntiBrow{% endblock %}
+{% from 'stats_helpers.html' import bytes_fmt %}
+{% block title %}Stats · {{ config['name'] }} · antibrow·controller{% endblock %}
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+
+<div class="page-head">
   <div>
-    <h1 style="margin:0;">{{ config['name'] }} — estadísticas</h1>
-    <p class="muted">por perfil: tráfico, países y velocidad de todas sus corridas</p>
+    <h1>{{ config['name'] }} — estadísticas</h1>
+    <p class="sub">por perfil: tráfico, países y velocidad de todas sus corridas</p>
   </div>
   <div class="actions">
     {% if live %}<a class="btn" href="{{ url_for('web.job_view', job_id=live) }}">Job en vivo →</a>{% endif %}
-    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Volver</a>
+    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Panel</a>
   </div>
 </div>
 
-<div class="stats">
-  <div class="stat"><div class="k">Vistas totales</div><div class="v">{{ countries.values() | sum }}</div></div>
-  <div class="stat"><div class="k">Tráfico bajo proxy</div><div class="v" id="stTraffic">{{ "%.2f" % (total / 1048576.0) }} MB</div></div>
-  <div class="stat"><div class="k">Vistas/min ahora</div><div class="v" id="stVelNow">{{ velocity['now_1m'] }}</div></div>
-  <div class="stat"><div class="k">Promedio v/min</div><div class="v" id="stVelAvg">{{ velocity['avg_min'] }}</div></div>
-  <div class="stat"><div class="k">Proyección</div>
-    <div class="v" style="font-size:15px;" id="stVelProj">{{ velocity['proj_hour'] }}/h · {{ velocity['proj_day'] }}/día</div></div>
-</div>
+<section class="readout">
+  <div class="cell"><span class="lbl">Vistas totales</span><span class="val" id="stTotalViews">{{ countries.values() | sum }}</span></div>
+  <div class="cell"><span class="lbl">Tráfico bajo proxy</span><span class="val" style="font-size:20px;" id="stTraffic">{{ bytes_fmt(total) }}</span></div>
+  <div class="cell"><span class="lbl">Vistas/min ahora</span><span class="val" id="stVelNow">{{ velocity['now_1m'] }}</span></div>
+  <div class="cell"><span class="lbl">Promedio v/min</span><span class="val" id="stVelAvg">{{ velocity['avg_min'] }}</span></div>
+  <div class="cell"><span class="lbl">Proyección</span><span class="val dim" id="stVelProj">{{ velocity['proj_hour'] }}/h · {{ velocity['proj_day'] }}/día</span></div>
+</section>
 
-<div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
-  <div class="card" style="padding:16px;">
-    <h2>Vistas por país</h2>
+<div class="pie-row">
+  <div class="card">
+    <h2>Vistas por país <span class="k">view_log · group by country</span></h2>
     <img id="pieCountry" src="{{ url_for('api.config_pie_svg', config_id=config['id']) }}" alt="pasteles por país">
   </div>
-  <div class="card" style="padding:16px; flex:1; min-width:340px;">
-    <h2>Tráfico por host bajo proxy</h2>
+  <div class="card">
+    <h2>Tráfico por host bajo proxy <span class="k">traffic_log</span></h2>
     <img id="pieTraffic" src="{{ url_for('api.config_pie_svg', config_id=config['id'], mode='traffic') }}" alt="tráfico por host" style="display:none;">
     <div style="overflow-x:auto;">
-    <table>
-      <tr><th>Host</th><th style="text-align:right;">Tráfico</th></tr>
+    <table class="reflow">
+      <thead><tr><th>Host</th><th style="text-align:right">Tráfico</th></tr></thead>
+      <tbody>
       {% for host, byte_count in hosts %}
       <tr>
-        <td class="mono">{{ host }}</td>
-        <td class="mono" style="text-align:right;">{{ "%.2f" % (byte_count / 1048576.0) }} MB</td>
+        <td data-label="Host" class="mono">{{ host }}</td>
+        <td data-label="Tráfico" class="num">{{ bytes_fmt(byte_count) }}</td>
       </tr>
       {% else %}
-      <tr><td class="muted" colspan="2">Sin tráfico registrado todavía (se mide por vista, desde el routing_log del forwarder).</td></tr>
+      <tr><td class="muted" colspan="2" style="display:block; text-align:center; padding:24px 12px;">
+        Sin tráfico registrado todavía. Se mide por vista desde el routing_log del forwarder — requiere allow_domains en el perfil.
+      </td></tr>
       {% endfor %}
+      </tbody>
     </table>
     </div>
   </div>

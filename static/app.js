@@ -133,6 +133,13 @@ function initJobPolling() {
         badge.textContent = data.status;
         badge.className = "badge " + data.status;
       }
+      const rx = document.getElementById("rxState");
+      if (rx) {
+        rx.className = "rx" + (data.running ? "" : " off");
+        rx.textContent = data.running ? "receiving" : "cerrado";
+      }
+      const rc = document.getElementById("rxCount");
+      if (rc) rc.textContent = (data.views || 0) + " vistas";
       if (data.running === false) {
         running = false;
         refreshViews();

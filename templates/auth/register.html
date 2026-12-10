@@ -1,15 +1,16 @@
 {% extends 'base.html' %}
-{% block title %}Registro · AntiBrow Controller{% endblock %}
+{% block title %}Registro · antibrow·controller{% endblock %}
 {% block content %}
-<div class="card narrow">
-  <h1>Crear usuario</h1>
+<div class="card auth-card">
+  <h1 style="font-size:20px;">Crear usuario</h1>
+  <p class="muted" style="margin-top:4px; font-size:13.5px;">la password se guarda con hash, nunca en claro</p>
   <form method="post">
-    <label>Usuario</label>
-    <input name="username" autofocus required>
-    <label>Password</label>
-    <input name="password" type="password" required>
+    <label for="username">Usuario</label>
+    <input name="username" id="username" autofocus required>
+    <label for="password">Password</label>
+    <input name="password" id="password" type="password" required>
     <input class="btn primary" type="submit" value="Registrarme">
   </form>
-  <p class="muted">¿Ya tenés cuenta? <a href="{{ url_for('auth.login') }}">Ingresar</a></p>
+  <p class="auth-alt">¿Ya tenés cuenta? <a href="{{ url_for('auth.login') }}">Ingresar</a></p>
 </div>
 {% endblock %}

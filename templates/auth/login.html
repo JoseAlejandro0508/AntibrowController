@@ -1,15 +1,16 @@
 {% extends 'base.html' %}
-{% block title %}Login · AntiBrow Controller{% endblock %}
+{% block title %}Ingresar · antibrow·controller{% endblock %}
 {% block content %}
-<div class="card narrow">
-  <h1>Ingresar</h1>
+<div class="card auth-card">
+  <h1 style="font-size:20px;">Ingresar</h1>
+  <p class="muted" style="margin-top:4px; font-size:13.5px;">panel de operaciones del núcleo antibrow</p>
   <form method="post">
-    <label>Usuario</label>
-    <input name="username" autofocus required>
-    <label>Password</label>
-    <input name="password" type="password" required>
+    <label for="username">Usuario</label>
+    <input name="username" id="username" autofocus required>
+    <label for="password">Password</label>
+    <input name="password" id="password" type="password" required>
     <input class="btn primary" type="submit" value="Ingresar">
   </form>
-  <p class="muted">No tenés cuenta? <a href="{{ url_for('auth.register') }}">Registrarse</a></p>
+  <p class="auth-alt">¿No tenés cuenta? <a href="{{ url_for('auth.register') }}">Crear usuario</a></p>
 </div>
 {% endblock %}

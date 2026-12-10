@@ -1,0 +1,12 @@
+{% macro bytes_fmt(value) -%}
+{%- set mb = (value or 0) / 1048576.0 -%}
+{%- if value is none or value == 0 -%}
+0 MB
+{%- elif mb < 1 -%}
+{{ "%.0f" % (value / 1024.0) }} KB
+{%- elif mb < 1024 -%}
+{{ "%.2f" % mb }} MB
+{%- else -%}
+{{ "%.2f" % (mb / 1024.0) }} GB
+{%- endif -%}
+{%- endmacro %}

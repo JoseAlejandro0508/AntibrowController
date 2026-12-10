@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}{{ 'Editar' if d['name'] else 'Nueva' }} config · AntiBrow{% endblock %}
+{% block title %}{{ 'Editar: ' + d['name'] if d['name'] else 'Nueva config' }} · antibrow·controller{% endblock %}
 
 {% macro val(key, default='') -%}
 {{ request.form.get(key, d.get(key, default)) }}
@@ -11,147 +11,190 @@
 {%- endmacro %}
 
 {% block content %}
-<div class="card">
-<h1>{{ 'Editar: ' + d['name'] if d['name'] else 'Nueva configuración' }}</h1>
+<div class="page-head">
+  <div>
+    <h1>{{ 'Editar: ' + d['name'] if d['name'] else 'Nueva configuración' }}</h1>
+    <p class="sub">un perfil = objetivos + identidad + red + comportamiento</p>
+  </div>
+  <div class="actions">
+    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Cancelar</a>
+  </div>
+</div>
+
 <form class="config" method="post">
 
-  <div class="fieldset-title">🎯 Objetivo</div>
-  <div>
-    <label>Nombre de la config</label>
-    <input name="name" value="{{ val('name') }}" required>
-    <label>URLs destino (una por línea — el runner elige con sesgo humano)</label>
-    <textarea name="urls" id="urlsBox" class="mono" rows="4" required>{{ val('urls') }}</textarea>
-  </div>
-  <div class="grid-3" style="grid-column: 1 / -1;">
+  <fieldset>
+    <legend><span class="n">01</span>OBJETIVO</legend>
     <div>
-      <label>Vistas totales del job</label>
-      <input type="number" name="views" value="{{ val('views') }}" min="1">
+      <label for="name">Nombre del perfil</label>
+      <input name="name" id="name" value="{{ val('name') }}" required>
     </div>
     <div>
-      <label>Hilos (workers simultáneos)</label>
-      <input type="number" name="threads" value="{{ val('threads') }}" min="1" max="32">
+      <label for="views">Vistas totales del job</label>
+      <input type="number" name="views" id="views" value="{{ val('views') }}" min="1">
+    </div>
+    <div class="full">
+      <label for="urlsBox">URLs destino — una por línea, el runner sortea con sesgo humano</label>
+      <textarea name="urls" id="urlsBox" class="mono" rows="4" required>{{ val('urls') }}</textarea>
     </div>
     <div>
-      <label>IP repetida: ventana (días)</label>
-      <input type="number" name="ip_reuse_days" value="{{ val('ip_reuse_days') }}" min="0">
-      <p class="hint">0 = desactiva el descarte por IP usada</p>
+      <label for="threads">Hilos (workers simultáneos)</label>
+      <input type="number" name="threads" id="threads" value="{{ val('threads') }}" min="1" max="32">
+      <p class="hint">cap global en Ajustes (default 32)</p>
     </div>
-  </div>
+    <div>
+      <label for="ip_reuse_days">IP repetida: ventana (días)</label>
+      <input type="number" name="ip_reuse_days" id="ip_reuse_days" value="{{ val('ip_reuse_days') }}" min="0">
+      <p class="hint">0 = sin descarte por IP ya usada</p>
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">⏱️ Tiempos</div>
-  <div>
-    <label>Tiempo en página (seg) — el "time sleep"</label>
-    <input type="number" step="any" name="time_sleep" value="{{ val('time_sleep') }}" min="1">
-    <label>Jitter extra (seg, aleatorio 0..N)</label>
-    <input type="number" step="any" name="time_jitter" value="{{ val('time_jitter') }}" min="0">
-  </div>
-  <div>
-    <label>Pausa entre vistas (seg)</label>
-    <input type="number" step="any" name="pause" value="{{ val('pause') }}" min="0">
-    <div class="checkline">{{ check('inject_fbclid', d['inject_fbclid']) }}<label>Inyectar fbclid sintético (atribución de Meta)</label></div>
-    <div class="checkline">{{ check('keep_profiles', d['keep_profiles']) }}<label>Conservar perfiles en disco (por defecto se borran tras cada vista)</label></div>
-  </div>
+  <fieldset>
+    <legend><span class="n">02</span>TIEMPOS</legend>
+    <div>
+      <label for="time_sleep">Tiempo en página (seg)</label>
+      <input type="number" step="any" name="time_sleep" id="time_sleep" value="{{ val('time_sleep') }}" min="1">
+    </div>
+    <div>
+      <label for="time_jitter">Jitter extra (seg, aleatorio 0..N)</label>
+      <input type="number" step="any" name="time_jitter" id="time_jitter" value="{{ val('time_jitter') }}" min="0">
+    </div>
+    <div>
+      <label for="pause">Pausa entre vistas (seg)</label>
+      <input type="number" step="any" name="pause" id="pause" value="{{ val('pause') }}" min="0">
+    </div>
+    <div>
+      <label>&nbsp;</label>
+      <div class="checkline">{{ check('inject_fbclid', d['inject_fbclid']) }}<label for="inject_fbclid">Inyectar fbclid sintético</label></div>
+      <div class="checkline">{{ check('keep_profiles', d['keep_profiles']) }}<label for="keep_profiles">Conservar perfiles en disco</label></div>
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">🌐 Proxy (plantilla del proveedor)</div>
-  <div>
-    <label>Plantilla de proxy</label>
-    <input class="mono" name="proxy_template" value="{{ val('proxy_template') }}" required>
-    <p class="hint"><code>{user}</code> <code>{pass}</code> <code>{host}</code> se resuelven acá · <code>{country}</code> y <code>{session}</code> los resuelve el <strong>núcleo</strong> por sesión (país sorteado + IP pineada)</p>
-    <label>Países con pesos (códigos CSV)</label>
-    <input class="mono" name="countries" id="countries" value="{{ val('countries') }}" placeholder="us,mx,es — o vacío si tu proxy no rota">
-    <div id="countryRows"></div>
-    <input type="hidden" name="country_weights" id="countryWeights" value="{{ val('country_weights') }}">
-  </div>
-  <div>
-    <label>Proxy user</label>
-    <input name="proxy_user" value="{{ val('proxy_user') }}">
-    <label>Proxy pass</label>
-    <input name="proxy_pass" type="password" value="{{ val('proxy_pass') }}">
-    <label>Gateway / host:port</label>
-    <input class="mono" name="proxy_host" value="{{ val('proxy_host') }}" placeholder="gate.proveedor.com:7000">
-  </div>
+  <fieldset>
+    <legend><span class="n">03</span>PROXY — PLANTILLA DEL PROVEEDOR</legend>
+    <div class="full">
+      <label for="proxy_template">Plantilla</label>
+      <input class="mono" name="proxy_template" id="proxy_template" value="{{ val('proxy_template') }}" required>
+      <p class="hint"><code>{user}</code> <code>{pass}</code> <code>{host}</code>/<code>{ip}</code> se resuelven acá ·
+      <code>{country}</code> y <code>{session}</code> los resuelve el <strong>núcleo</strong> por sesión (país sorteado + IP pineada)</p>
+    </div>
+    <div>
+      <label for="proxy_user">Proxy user</label>
+      <input name="proxy_user" id="proxy_user" value="{{ val('proxy_user') }}">
+    </div>
+    <div>
+      <label for="proxy_pass">Proxy pass</label>
+      <input name="proxy_pass" id="proxy_pass" type="password" value="{{ val('proxy_pass') }}">
+    </div>
+    <div>
+      <label for="proxy_host">Gateway / host:port</label>
+      <input class="mono" name="proxy_host" id="proxy_host" value="{{ val('proxy_host') }}" placeholder="gate.proveedor.com:7000">
+    </div>
+    <div>
+      <label for="countries">Países con pesos (CSV)</label>
+      <input class="mono" name="countries" id="countries" value="{{ val('countries') }}" placeholder="us,mx,es — vacío si tu proxy no rota">
+      <div id="countryRows"></div>
+      <input type="hidden" name="country_weights" id="countryWeights" value="{{ val('country_weights') }}">
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">🎭 Identidad (núcleo antibrow)</div>
-  <div>
-    <label>Entorno de llegada — facebook_app (in-app, lm.facebook) %</label>
-    <input type="number" step="any" name="env_facebook_app" value="{{ val('env_facebook_app') }}" min="0">
-    <label>chrome_facebook (browser móvil, m.facebook) %</label>
-    <input type="number" step="any" name="env_chrome_facebook" value="{{ val('env_chrome_facebook') }}" min="0">
-    <p class="hint">El 85/15 del ejemplo era hardcodeado; acá lo fijás vos.</p>
-  </div>
-  <div>
-    <label>Referer</label>
-    <select name="referer_mode">
-      {% for m, lbl in [('auto', 'auto — coherente con el entorno sorteado'), ('custom', 'custom — fijo'), ('none', 'none — sin referer')] %}
-      <option value="{{ m }}" {{ 'selected' if val('referer_mode') == m }}>{{ lbl }}</option>
-      {% endfor %}
-    </select>
-    <label>Referer custom (si elegiste custom)</label>
-    <input class="mono" name="custom_referer" value="{{ val('custom_referer') }}" placeholder="https://m.facebook.com/">
-  </div>
-  <div class="grid-3" style="grid-column: 1 / -1;">
-    <div class="checkline">{{ check('headless', d['headless']) }}<label>Headless (ventana off-screen, mismo fingerprint)</label></div>
-    <div class="checkline">{{ check('real_fingerprint', d['real_fingerprint']) }}<label>real_fingerprint (dispositivos del server, plan pago)</label></div>
-    <div class="checkline">{{ check('geo_probe', d['geo_probe']) }}<label>Geo probe (reloj/WebRTC alineados a la exit del proxy)</label></div>
-  </div>
+  <fieldset>
+    <legend><span class="n">04</span>IDENTIDAD — NÚCLEO ANTIBROW</legend>
+    <div>
+      <label for="env_facebook_app">facebook_app (in-app, lm.facebook) %</label>
+      <input type="number" step="any" name="env_facebook_app" id="env_facebook_app" value="{{ val('env_facebook_app') }}" min="0">
+    </div>
+    <div>
+      <label for="env_chrome_facebook">chrome_facebook (browser, m.facebook) %</label>
+      <input type="number" step="any" name="env_chrome_facebook" id="env_chrome_facebook" value="{{ val('env_chrome_facebook') }}" min="0">
+      <p class="hint">el 85/15 del ejemplo era hardcodeado; acá lo fijás vos</p>
+    </div>
+    <div>
+      <label for="referer_mode">Referer</label>
+      <select name="referer_mode" id="referer_mode">
+        {% for m, lbl in [('auto', 'auto — coherente con el entorno'), ('custom', 'custom — fijo'), ('none', 'none — sin referer')] %}
+        <option value="{{ m }}" {{ 'selected' if val('referer_mode') == m }}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="custom_referer">Referer custom (si elegiste custom)</label>
+      <input class="mono" name="custom_referer" id="custom_referer" value="{{ val('custom_referer') }}" placeholder="https://m.facebook.com/">
+    </div>
+    <div>
+      <div class="checkline">{{ check('headless', d['headless']) }}<label for="headless">Headless (off-screen, mismo fingerprint)</label></div>
+    </div>
+    <div>
+      <div class="checkline">{{ check('real_fingerprint', d['real_fingerprint']) }}<label for="real_fingerprint">real_fingerprint (dispositivos del server)</label></div>
+      <div class="checkline">{{ check('geo_probe', d['geo_probe']) }}<label for="geo_probe">Geo probe (reloj/WebRTC alineados a la exit)</label></div>
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">🧱 Firewall de red</div>
-  <div>
-    <label>Dominios habilitados (por el proxy) — CSV</label>
-    <textarea name="allow_domains" class="mono" placeholder="destino.com, cdn.destino.com">{{ val('allow_domains') }}</textarea>
-    <p class="hint">Vacío = TODO sale por el proxy. El endpoint de IP se agrega solo.</p>
-  </div>
-  <div>
-    <label>Patrones bloqueados (abort pre-red) — CSV</label>
-    <textarea name="blocked_patterns" class="mono" placeholder="doubleclick.net, .jpg, .mp4">{{ val('blocked_patterns') }}</textarea>
-    <p class="hint">Cero bytes para lo que matchee — como el BloquedFormats del ejemplo.</p>
-  </div>
+  <fieldset>
+    <legend><span class="n">05</span>FIREWALL DE RED</legend>
+    <div>
+      <label for="allow_domains">Dominios habilitados (por el proxy) — CSV</label>
+      <textarea name="allow_domains" id="allow_domains" class="mono" placeholder="destino.com, cdn.destino.com">{{ val('allow_domains') }}</textarea>
+      <p class="hint">Vacío = TODO por el proxy. Sin allowlist no hay medición de tráfico (no hay forwarder).</p>
+    </div>
+    <div>
+      <label for="blocked_patterns">Patrones bloqueados (abort pre-red) — CSV</label>
+      <textarea name="blocked_patterns" id="blocked_patterns" class="mono" placeholder="doubleclick.net, .jpg, .mp4">{{ val('blocked_patterns') }}</textarea>
+      <p class="hint">cero bytes para lo que matchee</p>
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">🛡️ IP Check (score de riesgo)</div>
-  <div>
-    <div class="checkline">{{ check('ip_check_enabled', d['ip_check_enabled']) }}<label>Activar IP check — OBLIGATORIO: sin score no hay vista</label></div>
-    <label>Score máximo aceptado (0–100; 100 = máximo riesgo)</label>
-    <input type="number" step="any" name="ip_check_max_score" value="{{ val('ip_check_max_score') }}" min="0" max="100">
-    <p class="hint">Score ≤ umbral → válida, sigue el flujo. Score &gt; umbral → sesión cerrada, IP a la base de riesgo. El checker usa los <strong>proxies globales</strong> (<a href="{{ url_for('web.settings_page') }}">Ajustes</a>) y sus caídas consecutivas paran el flujo entero (fail-closed).</p>
-  </div>
-  <div>
-    <label>⏰ Programar disparo (opcional — hora local)</label>
-    <input type="datetime-local" name="scheduled_at" value="{{ val('scheduled_at') }}">
-    <p class="hint">A esa hora el runner dispara esta config automáticamente (one-shot: se limpia al disparar). Vacío = solo manual.</p>
-  </div>
+  <fieldset>
+    <legend><span class="n">06</span>IP CHECK — SCORE DE RIESGO</legend>
+    <div>
+      <div class="checkline">{{ check('ip_check_enabled', d['ip_check_enabled']) }}<label for="ip_check_enabled">Activar IP check — OBLIGATORIO: sin score no hay vista</label></div>
+      <label for="ip_check_max_score">Score máximo aceptado (0–100; 100 = máximo riesgo)</label>
+      <input type="number" step="any" name="ip_check_max_score" id="ip_check_max_score" value="{{ val('ip_check_max_score') }}" min="0" max="100">
+      <p class="hint">Score ≤ umbral → sigue. Score &gt; umbral → sesión cerrada, IP a la base de riesgo. El checker sale por los <a href="{{ url_for('web.settings_page') }}">proxys globales</a>; N caídas seguidas frenan todo (fail-closed).</p>
+    </div>
+    <div>
+      <label for="scheduled_at">⏰ Programar disparo (hora local)</label>
+      <input type="datetime-local" name="scheduled_at" id="scheduled_at" value="{{ val('scheduled_at') }}">
+      <p class="hint">one-shot: a esa hora el runner dispara este perfil y se limpia el programa.</p>
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">📜 Scripts y comportamiento</div>
-  <div>
-    <label>Scripts PRE (nombre de archivo .js en scripts/)</label>
-    <input class="mono" name="scripts_pre" value="{{ val('scripts_pre') }}" list="scriptsList">
-    <p class="hint">Disponibles: {{ scripts | join(', ') if scripts else '(carpeta scripts/ vacía)' }}</p>
-    <label>Scripts POST</label>
-    <input class="mono" name="scripts_post" value="{{ val('scripts_post') }}" list="scriptsList">
-    <label>Selector de scroll (opcional)</label>
-    <input class="mono" name="scroll_target" value="{{ val('scroll_target') }}" placeholder="#countdown">
-  </div>
-  <div>
-    <label>Endpoint de check de IP</label>
-    <input class="mono" name="ip_endpoint" value="{{ val('ip_endpoint') }}">
-    <p class="hint">Se consulta dentro de la sesión (por el proxy) antes de navegar.</p>
-  </div>
+  <fieldset>
+    <legend><span class="n">07</span>SCRIPTS Y COMPORTAMIENTO</legend>
+    <div>
+      <label for="scripts_pre">Scripts PRE (nombre de archivo .js en scripts/)</label>
+      <input class="mono" name="scripts_pre" id="scripts_pre" value="{{ val('scripts_pre') }}" list="scriptsList">
+      <p class="hint">disponibles: {{ scripts | join(', ') if scripts else '(carpeta scripts/ vacía)' }}</p>
+      <label for="scripts_post">Scripts POST</label>
+      <input class="mono" name="scripts_post" id="scripts_post" value="{{ val('scripts_post') }}" list="scriptsList">
+    </div>
+    <div>
+      <label for="ip_endpoint">Endpoint de check de IP</label>
+      <input class="mono" name="ip_endpoint" id="ip_endpoint" value="{{ val('ip_endpoint') }}">
+      <p class="hint">se consulta dentro de la sesión (por el proxy) antes de navegar</p>
+      <label for="scroll_target">Selector de scroll (opcional)</label>
+      <input class="mono" name="scroll_target" id="scroll_target" value="{{ val('scroll_target') }}" placeholder="#countdown">
+    </div>
+  </fieldset>
 
-  <div class="fieldset-title">🖱️ Clicks</div>
-  <div>
-    <label>Click targets (selectores CSV, en orden)</label>
-    <input class="mono" name="click_targets" value="{{ val('click_targets') }}" placeholder="a.read-more, #next-page">
-    <div class="checkline">{{ check('ads_click', d['ads_click']) }}<label>Simular click en ads (shadow root)</label></div>
-    <label>Shadow host: valor de data-type</label>
-    <input class="mono" name="ads_host_attr" value="{{ val('ads_host_attr') }}">
-  </div>
-  <div>
-    <label>Selector de ads dentro del shadow</label>
-    <input class="mono" name="ads_selector" value="{{ val('ads_selector') }}" placeholder=".ad-unit">
-    <label>Probabilidad de click en ads (%)</label>
-    <input type="number" step="any" name="click_prob" value="{{ val('click_prob') }}" min="0" max="100">
-  </div>
+  <fieldset>
+    <legend><span class="n">08</span>CLICKS</legend>
+    <div>
+      <label for="click_targets">Click targets (selectores CSV, en orden)</label>
+      <input class="mono" name="click_targets" id="click_targets" value="{{ val('click_targets') }}" placeholder="a.read-more, #next-page">
+      <div class="checkline">{{ check('ads_click', d['ads_click']) }}<label for="ads_click">Simular click en ads (shadow root)</label></div>
+      <label for="ads_host_attr">Shadow host: valor de data-type</label>
+      <input class="mono" name="ads_host_attr" id="ads_host_attr" value="{{ val('ads_host_attr') }}">
+    </div>
+    <div>
+      <label for="ads_selector">Selector de ads dentro del shadow</label>
+      <input class="mono" name="ads_selector" id="ads_selector" value="{{ val('ads_selector') }}" placeholder=".ad-unit">
+      <label for="click_prob">Probabilidad de click en ads (%)</label>
+      <input type="number" step="any" name="click_prob" id="click_prob" value="{{ val('click_prob') }}" min="0" max="100">
+    </div>
+  </fieldset>
 
-  <div class="submit-row actions">
+  <div class="submit-row">
     <input class="btn primary" type="submit" value="Guardar configuración">
     <a class="btn ghost" href="{{ url_for('web.dashboard') }}">Cancelar</a>
   </div>
@@ -159,6 +202,5 @@
 <datalist id="scriptsList">
   {% for s in scripts %}<option value="{{ s }}"></option>{% endfor %}
 </datalist>
-</div>
 {% endblock %}
 {% block scripts %}<script>initConfigForm();</script>{% endblock %}

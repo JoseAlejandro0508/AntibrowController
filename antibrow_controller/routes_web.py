@@ -209,13 +209,22 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
 @bp.route("/")
 @login_required
 def dashboard():
+    uid = g.user["id"]
     with db() as conn:
         configs = conn.execute(
             "SELECT * FROM config WHERE author_id = ? ORDER BY created DESC",
-            (g.user["id"],)).fetchall()
-    jobs = latest_jobs(g.user["id"])
+            (uid,)).fetchall()
+        totals = conn.execute(
+            "SELECT"
+            " (SELECT COUNT(*) FROM view_log v JOIN config c ON c.id=v.config_id"
+            "  WHERE c.author_id = ?) AS views,"
+            " (SELECT COALESCE(SUM(t.bytes),0) FROM traffic_log t"
+            "  JOIN config c ON c.id=t.config_id WHERE c.author_id = ?) AS bytes",
+            (uid, uid)).fetchone()
+    jobs = latest_jobs(uid)
     live = {cid: current_app.runner.live_job(cid) for cid in jobs}
-    return render_template("dashboard.html", configs=configs, jobs=jobs, live=live)
+    return render_template("dashboard.html", configs=configs, jobs=jobs,
+                           live=live, totals=dict(totals))
 
 
 @bp.route("/config/new", methods=("GET", "POST"))

@@ -1,76 +1,97 @@
 {% extends 'base.html' %}
-{% block title %}Dashboard · AntiBrow Controller{% endblock %}
+{% from 'stats_helpers.html' import bytes_fmt %}
+{% block title %}Panel · antibrow·controller{% endblock %}
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
-  <h1 style="margin:0">Configuraciones</h1>
+
+<div class="page-head">
+  <div>
+    <h1>Panel de operaciones</h1>
+    <p class="sub">perfiles, jobs en vivo y programados</p>
+  </div>
   <div class="actions">
-    <a class="btn ghost" href="{{ url_for('web.stats_global') }}">📊 Stats globales</a>
-    <a class="btn ghost" href="{{ url_for('web.settings_page') }}">⚙️ Ajustes</a>
+    <a class="btn ghost" href="{{ url_for('web.stats_global') }}">Stats</a>
     <a class="btn primary" href="{{ url_for('web.config_new') }}">+ Nueva config</a>
   </div>
 </div>
 
+<section class="readout">
+  <div class="cell"><span class="lbl">Vistas totales</span><span class="val">{{ totals['views'] }}</span></div>
+  <div class="cell"><span class="lbl">Tráfico bajo proxy</span><span class="val">{{ bytes_fmt(totals['bytes']) }}</span></div>
+  <div class="cell"><span class="lbl">Perfiles</span><span class="val">{{ configs|length }}</span></div>
+  <div class="cell"><span class="lbl">Jobs activos</span><span class="val {{ 'ok' if live|count else '' }}">{{ live|count }}</span></div>
+</section>
+
 {% if not configs %}
-<div class="card" style="text-align:center; padding:48px;">
-  <p class="muted">Todavía no tenés configuraciones.</p>
-  <p class="muted">Creá la primera: URLs destino, tiempo en página, hilos, proxy y ruteo — todo se guarda en la base persistente.</p>
+<div class="card">
+  <div class="empty">
+    <div class="glyph">[ · ]</div>
+    <p><strong>Todavía no hay configuraciones.</strong></p>
+    <p>Creá la primera: URLs destino, tiempos, hilos, proxy y ruteo —
+    todo persiste en la base local y se lanza desde acá.</p>
+    <p style="margin-top:18px"><a class="btn primary" href="{{ url_for('web.config_new') }}">Crear la primera config</a></p>
+  </div>
 </div>
 {% else %}
-<div class="card" style="padding:0; overflow-x:auto;">
-<table>
+<div class="card" style="padding:6px 4px;">
+<table class="reflow">
+  <thead>
   <tr>
-    <th>Nombre</th><th>URLs</th><th>Vistas</th><th>Hilos</th>
-    <th>En página</th><th>Último job / ⏰</th><th style="width:340px">Acciones</th>
+    <th>Perfil</th><th>Objetivo</th><th>Hilos</th><th>En página</th>
+    <th>Estado</th><th style="width:330px">Operaciones</th>
   </tr>
+  </thead>
+  <tbody>
   {% for c in configs %}
   <tr>
-    <td><strong>{{ c['name'] }}</strong></td>
-        <td class="muted">{{ c['urls'] | from_json | length }} URL(s)</td>
-    <td class="mono">{{ c['views'] }}</td>
-    <td class="mono">{{ c['threads'] }}</td>
-    <td class="mono">{{ c['time_sleep'] }}s +j{{ c['time_jitter'] }}</td>
-    <td>
+    <td data-label="Perfil"><strong>{{ c['name'] }}</strong>
+      <div class="muted mono" style="font-size:11px; margin-top:2px">{{ c['urls'] | from_json | length }} URL(s)</div>
+    </td>
+    <td data-label="Objetivo"><span class="mono">{{ c['views'] }}</span> vistas</td>
+    <td data-label="Hilos"><span class="mono">×{{ c['threads'] }}</span></td>
+    <td data-label="En página"><span class="mono">{{ c['time_sleep'] }}s<span class="muted">+{{ c['time_jitter'] }}</span></span></td>
+    <td data-label="Estado">
       {% set j = jobs.get(c['id']) %}
       {% if c['scheduled_at'] %}
         <span class="badge stopping">⏰ {{ c['scheduled_at'] }}</span>
-        <form method="post" action="{{ url_for('web.config_unschedule', config_id=c['id']) }}" style="display:inline;">
-          <button class="btn small ghost" type="submit">cancelar</button>
-        </form>
       {% elif j %}
-        <span class="badge {{ j['status'] if j['status'] != 'running' else 'running' }}">{{ j['status'] }}</span>
-        {% if live.get(c['id']) %}
-          <a class="muted" href="{{ url_for('web.job_view', job_id=live[c['id']]) }}">· en vivo →</a>
-        {% endif %}
+        <span class="badge {{ j['status'] }}">{{ j['status'] }}</span>
+        {% if live.get(c['id']) %}<a class="muted" style="font-size:12px" href="{{ url_for('web.job_view', job_id=live[c['id']]) }}">en vivo →</a>{% endif %}
       {% else %}
-        <span class="muted">—</span>
+        <span class="badge stopped">idle</span>
       {% endif %}
     </td>
-    <td>
-      <div class="actions">
+    <td class="actions-cell">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
         {% set live_job = live.get(c['id']) %}
         {% if live_job %}
           <form method="post" action="{{ url_for('web.job_stop', job_id=live_job) }}">
             <button class="btn small danger" type="submit">Detener</button>
           </form>
-          <a class="btn small" href="{{ url_for('web.job_view', job_id=live_job) }}">Logs</a>
+          <a class="btn small" href="{{ url_for('web.job_view', job_id=live_job) }}">Log</a>
         {% elif not c['scheduled_at'] %}
           <form method="post" action="{{ url_for('web.config_launch', config_id=c['id']) }}">
             <button class="btn small primary" type="submit">Lanzar</button>
           </form>
         {% endif %}
-        <a class="btn small" href="{{ url_for('web.config_stats', config_id=c['id']) }}">📊</a>
-        <a class="btn small" href="{{ url_for('web.config_edit', config_id=c['id']) }}">Editar</a>
+        {% if c['scheduled_at'] %}
+        <form method="post" action="{{ url_for('web.config_unschedule', config_id=c['id']) }}">
+          <button class="btn small ghost" type="submit">Cancelar ⏰</button>
+        </form>
+        {% endif %}
+        <a class="btn small icon" title="estadísticas del perfil" href="{{ url_for('web.config_stats', config_id=c['id']) }}">📊</a>
+        <a class="btn small ghost" href="{{ url_for('web.config_edit', config_id=c['id']) }}">Editar</a>
         <form method="post" action="{{ url_for('web.config_duplicate', config_id=c['id']) }}">
           <button class="btn small ghost" type="submit">Duplicar</button>
         </form>
         <form method="post" action="{{ url_for('web.config_delete', config_id=c['id']) }}"
-              onsubmit="return confirm('¿Borrar la config {{ c['name'] }}?')">
+              onsubmit="return confirm('¿Borrar {{ c['name'] }}?')">
           <button class="btn small ghost" type="submit">Borrar</button>
         </form>
       </div>
     </td>
   </tr>
   {% endfor %}
+  </tbody>
 </table>
 </div>
 {% endif %}

@@ -30,10 +30,15 @@ bp = Blueprint("auth", __name__)
 def load_logged_in_user() -> None:
     user_id = session.get("user_id")
     g.user = None
+    g.active_jobs = 0
     if user_id is not None:
         with db() as conn:
             g.user = conn.execute(
                 "SELECT * FROM user WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute(
+                "SELECT COUNT(*) c FROM job WHERE author_id = ?"
+                " AND status IN ('running', 'stopping')", (user_id,)).fetchone()
+        g.active_jobs = row["c"] if row else 0
 
 
 def login_required(view):

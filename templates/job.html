@@ -1,10 +1,12 @@
 {% extends 'base.html' %}
-{% block title %}Job #{{ job['id'] }} · AntiBrow{% endblock %}
+{% from 'stats_helpers.html' import bytes_fmt %}
+{% block title %}Job #{{ job['id'] }} · antibrow·controller{% endblock %}
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+
+<div class="page-head">
   <div>
-    <h1 style="margin:0;">Job #{{ job['id'] }} — {{ config['name'] }}</h1>
-    <p class="muted">iniciado {{ job['started'] }} · <span class="badge {{ stats['status'] }}" id="statusBadge">{{ stats['status'] }}</span></p>
+    <h1>{{ config['name'] }} <span class="muted" style="font-family:var(--font-mono); font-size:14px; font-weight:400">#{{ job['id'] }}</span></h1>
+    <p class="sub">iniciado {{ job['started'] }} · <span class="badge {{ stats['status'] }}" id="statusBadge">{{ stats['status'] }}</span></p>
   </div>
   <div class="actions">
     {% if stats['running'] %}
@@ -12,29 +14,36 @@
       <button class="btn danger" type="submit">■ Detener job</button>
     </form>
     {% endif %}
-    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Volver</a>
+    <a class="btn ghost" href="{{ url_for('web.config_stats', config_id=config['id']) }}">Stats del perfil</a>
+    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Panel</a>
   </div>
 </div>
 
-<div class="stats">
-  <div class="stat"><div class="k">Vistas válidas</div><div class="v" id="stViews">{{ stats['views'] }}</div></div>
-  <div class="stat"><div class="k">Skips (rep/riesgo/checker)</div><div class="v" id="stSkipped">{{ stats['skipped'] }}</div></div>
-  <div class="stat"><div class="k">Errores</div><div class="v" id="stErrors">{{ stats['errors'] }}</div></div>
-  <div class="stat"><div class="k">Tráfico proxy</div><div class="v" style="font-size:18px;" id="stTraffic">{{ "%.2f" % ((stats['traffic_bytes'] or 0) / 1048576.0) }} MB</div></div>
-  <div class="stat"><div class="k">Workers vivos</div><div class="v" id="stWorkers">{{ stats['workers_alive'] }}/{{ config['threads'] }}</div></div>
-  <div class="stat"><div class="k">Objetivo</div><div class="v">{{ config['views'] }}</div></div>
-</div>
+<section class="readout">
+  <div class="cell"><span class="lbl">Vistas válidas</span><span class="val" id="stViews">{{ stats['views'] }}</span></div>
+  <div class="cell"><span class="lbl">Skips rep/riesgo/chk</span><span class="val" id="stSkipped">{{ stats['skipped'] }}</span></div>
+  <div class="cell"><span class="lbl">Errores</span><span class="val {{ 'err' if stats['errors'] else '' }}" id="stErrors">{{ stats['errors'] }}</span></div>
+  <div class="cell"><span class="lbl">Tráfico proxy</span><span class="val" style="font-size:20px;" id="stTraffic">{{ bytes_fmt(stats['traffic_bytes']) }}</span></div>
+  <div class="cell"><span class="lbl">Workers vivos</span><span class="val" id="stWorkers">{{ stats['workers_alive'] }}<span class="muted" style="font-size:13px">/{{ config['threads'] }}</span></span></div>
+  <div class="cell"><span class="lbl">Objetivo</span><span class="val dim">{{ config['views'] }}</span></div>
+</section>
 
-<div class="card" style="padding:16px;">
-  <h2>Log en vivo</h2>
+<div class="logbox-wrap">
+  <div class="logbox-head">
+    <span class="rx {{ '' if stats['running'] else 'off' }}" id="rxState">{{ 'receiving' if stats['running'] else 'cerrado' }}</span>
+    <span>log de eventos — append only</span>
+    <span class="meta" id="rxCount">{{ stats['views'] }} vistas</span>
+  </div>
   <div class="logbox" id="logbox" data-job="{{ job['id'] }}"></div>
 </div>
 
-<div class="card" style="padding:16px;">
-  <h2>Últimas vistas registradas</h2>
+<div class="card" style="padding:16px; margin-top:20px;">
+  <h2>Últimas vistas registradas <span class="k">view_log</span></h2>
   <div style="overflow-x:auto;">
   <table id="viewsTable">
-    <tr><th>Cuándo</th><th>IP</th><th>País</th><th>Dispositivo/entorno</th><th>Dominio</th><th>Perfil</th></tr>
+    <thead>
+    <tr><th>Cuándo</th><th>IP</th><th>País</th><th>Entorno</th><th>Dominio</th><th>Perfil</th></tr>
+    </thead>
   </table>
   </div>
 </div>
