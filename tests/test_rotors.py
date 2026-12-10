@@ -6,6 +6,8 @@ import random
 import urllib.parse
 from collections import Counter
 
+import pytest
+
 from antibrow_controller.rotors import (
     HumanUrlPicker,
     domains_of,
@@ -78,3 +80,38 @@ def test_is_http_url():
 
 def test_domains_of():
     assert domains_of(["https://a.com/x", "http://b.org"]) == ["a.com", "b.org"]
+
+
+# ----------------------------------------------------------------------
+# HumanUrlPicker — FIEL al HumanBiasedSelector del FV3.0PLUS
+# (refuerzo ADITIVO verificado contra su codigo fuente)
+# ----------------------------------------------------------------------
+def test_url_picker_refuerzo_aditivo_como_el_original():
+    urls = ["a.com", "b.com", "c.com"]
+    picker = HumanUrlPicker(urls, reinforcement=1.2, rng=random.Random(10))
+    counts = {u: 0 for u in urls}
+    picks = []
+    for _ in range(600):
+        pick = picker.choose()
+        counts[pick] += 1
+        picks.append(pick)
+
+    # todos arrancan en 1.0 y el refuerzo es += 1.2 (ADITIVO):
+    # peso_i = 1.0 + 1.2 * veces_elegida
+    for url in urls:
+        expected = 1.0 + 1.2 * counts[url]
+        assert picker._scores[url] == pytest.approx(expected, rel=1e-9)
+    # la suma total cierra exacto: N_inicial + refuerzo_total
+    total = sum(picker._scores.values())
+    assert total == pytest.approx(3.0 + 1.2 * 600, rel=1e-9)
+
+
+def test_url_picker_sesgo_organico_no_congela_favorita():
+    urls = ["a.com", "b.com"]
+    picker = HumanUrlPicker(urls, reinforcement=1.2, rng=random.Random(3))
+    for _ in range(3000):
+        picker.choose()
+    ratio = max(picker._scores.values()) / min(picker._scores.values())
+    # aditivo: la favorita crece LINEAL, con 3000 picks el ratio es
+    # acotado (un *= multiplicativo daria 1.2**miles = infinito)
+    assert 1.0 < ratio < 25.0

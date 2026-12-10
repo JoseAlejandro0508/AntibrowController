@@ -122,6 +122,10 @@ function initJobPolling() {
         document.getElementById("stSkipped").textContent = data.skipped;
       if (data.errors != null)
         document.getElementById("stErrors").textContent = data.errors;
+      if (data.traffic_bytes != null) {
+        const el = document.getElementById("stTraffic");
+        if (el) el.textContent = (data.traffic_bytes / 1048576.0).toFixed(2) + " MB";
+      }
       if (data.workers_alive != null)
         document.getElementById("stWorkers").textContent = data.workers_alive;
       const badge = document.getElementById("statusBadge");
@@ -138,5 +142,40 @@ function initJobPolling() {
     else setTimeout(refreshViews, 800);
   };
 
+  tick();
+}
+
+// ---------------------------------------------------------------------
+// stats por config: numeros + pasteles (cache-bust del src del <img>)
+// ---------------------------------------------------------------------
+function initStatsPolling(configId) {
+  const bust = (img, url) => {
+    img.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now();
+    img.style.display = "";
+  };
+  const tick = async () => {
+    try {
+      const res = await fetch("/api/config/" + configId + "/stats");
+      const data = await res.json();
+      const totalViews = Object.values(data.countries || {})
+        .reduce((a, b) => a + b, 0);
+      const set = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+      };
+      set("stTraffic", (data.traffic_total / 1048576.0).toFixed(2) + " MB");
+      set("stVelNow", data.velocity.now_1m);
+      set("stVelAvg", data.velocity.avg_min);
+      set("stVelProj", data.velocity.proj_hour + "/h · " +
+        data.velocity.proj_day + "/día");
+      const pieCountry = document.getElementById("pieCountry");
+      const pieTraffic = document.getElementById("pieTraffic");
+      if (totalViews > 0 && pieCountry)
+        bust(pieCountry, pieCountry.src.split(/[?&]t=/)[0]);
+      if ((data.hosts || []).length > 0 && pieTraffic)
+        bust(pieTraffic, pieTraffic.src.split(/[?&]t=/)[0]);
+    } catch (err) { /* reintenta */ }
+    setTimeout(tick, 3000);
+  };
   tick();
 }

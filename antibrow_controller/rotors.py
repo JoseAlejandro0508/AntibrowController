@@ -37,28 +37,35 @@ def roll_weighted(weights: Dict[str, float], rng: random.Random) -> Optional[str
 
 
 class HumanUrlPicker:
-    """Elige URL destino con sesgo humano (puerto de HumanRandomSelector).
+    """Elige URL destino con sesgo humano — fiel al HumanBiasedSelector
+    del FV3.0PLUS (verificado contra su codigo):
 
-    El visitante humano no reparte sus visitas uniformemente: hay pagas
-    favoritas. Mantenemos un peso base que crece con cada eleccion
-    (refuerzo), con epsilon de exploracion para no congelar la favorita.
+        weights[selected] += reinforcement      # ADITIVO, no multiplicativo
+
+    El refuerzo aditivo genera el sesgo organico suave del original:
+    la favorita crece linealmente, no exponencialmente. Un puerto
+    anterior usaba *= (multiplicativo) y congelaba la favorita: corregido.
+    ``epsilon`` (default 0 = igual que el original) agrega exploracion
+    pura sin refuerzo si lo queres.
     """
 
     def __init__(self, urls: List[str], reinforcement: float = 1.2,
-                 epsilon: float = 0.15, rng: Optional[random.Random] = None):
+                 epsilon: float = 0.0, rng: Optional[random.Random] = None):
         if not urls:
             raise ValueError("sin URLs no hay nada que elegir")
         self.urls = list(urls)
         self.reinforcement = float(reinforcement)
         self.epsilon = float(epsilon)
+        # todos arrancan con el mismo peso inicial, como el original
         self._scores = {u: 1.0 for u in self.urls}
         self._rng = rng or random.Random()
 
     def choose(self) -> str:
-        if self._rng.random() < self.epsilon:
-            return self._rng.choice(self.urls)
+        if self.epsilon and self._rng.random() < self.epsilon:
+            return self._rng.choice(self.urls)  # explorar sin reforzar
         picked = roll_weighted(self._scores, self._rng) or self.urls[0]
-        self._scores[picked] = self._scores.get(picked, 1.0) * self.reinforcement
+        # refuerzo acumulativo ADITIVO — la marca del original
+        self._scores[picked] = self._scores.get(picked, 1.0) + self.reinforcement
         return picked
 
 

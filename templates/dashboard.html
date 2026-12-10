@@ -3,7 +3,11 @@
 {% block content %}
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
   <h1 style="margin:0">Configuraciones</h1>
-  <a class="btn primary" href="{{ url_for('web.config_new') }}">+ Nueva config</a>
+  <div class="actions">
+    <a class="btn ghost" href="{{ url_for('web.stats_global') }}">📊 Stats globales</a>
+    <a class="btn ghost" href="{{ url_for('web.settings_page') }}">⚙️ Ajustes</a>
+    <a class="btn primary" href="{{ url_for('web.config_new') }}">+ Nueva config</a>
+  </div>
 </div>
 
 {% if not configs %}
@@ -16,7 +20,7 @@
 <table>
   <tr>
     <th>Nombre</th><th>URLs</th><th>Vistas</th><th>Hilos</th>
-    <th>En página</th><th>Último job</th><th style="width:340px">Acciones</th>
+    <th>En página</th><th>Último job / ⏰</th><th style="width:340px">Acciones</th>
   </tr>
   {% for c in configs %}
   <tr>
@@ -27,7 +31,12 @@
     <td class="mono">{{ c['time_sleep'] }}s +j{{ c['time_jitter'] }}</td>
     <td>
       {% set j = jobs.get(c['id']) %}
-      {% if j %}
+      {% if c['scheduled_at'] %}
+        <span class="badge stopping">⏰ {{ c['scheduled_at'] }}</span>
+        <form method="post" action="{{ url_for('web.config_unschedule', config_id=c['id']) }}" style="display:inline;">
+          <button class="btn small ghost" type="submit">cancelar</button>
+        </form>
+      {% elif j %}
         <span class="badge {{ j['status'] if j['status'] != 'running' else 'running' }}">{{ j['status'] }}</span>
         {% if live.get(c['id']) %}
           <a class="muted" href="{{ url_for('web.job_view', job_id=live[c['id']]) }}">· en vivo →</a>
@@ -44,11 +53,12 @@
             <button class="btn small danger" type="submit">Detener</button>
           </form>
           <a class="btn small" href="{{ url_for('web.job_view', job_id=live_job) }}">Logs</a>
-        {% else %}
+        {% elif not c['scheduled_at'] %}
           <form method="post" action="{{ url_for('web.config_launch', config_id=c['id']) }}">
             <button class="btn small primary" type="submit">Lanzar</button>
           </form>
         {% endif %}
+        <a class="btn small" href="{{ url_for('web.config_stats', config_id=c['id']) }}">📊</a>
         <a class="btn small" href="{{ url_for('web.config_edit', config_id=c['id']) }}">Editar</a>
         <form method="post" action="{{ url_for('web.config_duplicate', config_id=c['id']) }}">
           <button class="btn small ghost" type="submit">Duplicar</button>

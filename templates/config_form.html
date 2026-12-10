@@ -109,15 +109,15 @@
 
   <div class="fieldset-title">🛡️ IP Check (score de riesgo)</div>
   <div>
-    <div class="checkline">{{ check('ip_check_enabled', d['ip_check_enabled']) }}<label>Activar IP check — rechazar IPs con score alto</label></div>
+    <div class="checkline">{{ check('ip_check_enabled', d['ip_check_enabled']) }}<label>Activar IP check — OBLIGATORIO: sin score no hay vista</label></div>
     <label>Score máximo aceptado (0–100; 100 = máximo riesgo)</label>
     <input type="number" step="any" name="ip_check_max_score" value="{{ val('ip_check_max_score') }}" min="0" max="100">
-    <p class="hint">Score ≤ umbral → la IP es válida y sigue el flujo. Score &gt; umbral → se cierra la sesión, la IP queda en la base de riesgo y NO se vuelve a consultar.</p>
+    <p class="hint">Score ≤ umbral → válida, sigue el flujo. Score &gt; umbral → sesión cerrada, IP a la base de riesgo. El checker usa los <strong>proxies globales</strong> (<a href="{{ url_for('web.settings_page') }}">Ajustes</a>) y sus caídas consecutivas paran el flujo entero (fail-closed).</p>
   </div>
   <div>
-    <label>Proxies del checker (CSV — para consultar ipscore.me sin rateo)</label>
-    <textarea class="mono" name="ip_check_proxies" placeholder="http://user:pass@gate.vendor.com:8000">{{ val('ip_check_proxies') }}</textarea>
-    <p class="hint">Vacío = consultas directas (solo pruebas). Las IPs con buen score se re-comprueban con el tiempo; las de riesgo, nunca.</p>
+    <label>⏰ Programar disparo (opcional — hora local)</label>
+    <input type="datetime-local" name="scheduled_at" value="{{ val('scheduled_at') }}">
+    <p class="hint">A esa hora el runner dispara esta config automáticamente (one-shot: se limpia al disparar). Vacío = solo manual.</p>
   </div>
 
   <div class="fieldset-title">📜 Scripts y comportamiento</div>

@@ -67,7 +67,10 @@ def test_ip_buena_se_recomprueba_porque_el_score_cambia(tmp_db):
     assert row["risk"] == 1 and row["score"] == 88  # quedo la ultima verdad
 
 
-def test_checker_caido_es_fail_open_sin_cachear_basura(tmp_db):
+def test_checker_caido_devuelve_unknown_sin_cachear_basura(tmp_db):
+    # FAIL-CLOSED: el RUNNER bloquea la vista y tras N caidas mata el
+    # job (ver test_db_runner); evaluate solo informa el error y
+    # SIN score no se cachea nada en ip_cache.
     def broken(ip):
         return {"error": "BlockedError: cloudflare challenge"}
 

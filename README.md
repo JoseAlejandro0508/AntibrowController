@@ -34,7 +34,8 @@ python run.py
 ```
 
 Primer uso: `/register` → creás tu usuario (password con hash, no en
-claro) → **Nueva config** → **Lanzar** → mirás el log en vivo.
+claro) → **Ajustes** (proxys del checker, ver abajo) → **Nueva config**
+→ **Lanzar** → mirás el log en vivo.
 
 > Para lanzar jobs necesitás una API key de AntiBrow activa:
 > variable de entorno `ANTIBROW_API_KEY` o `~/.antibrow/license.key`.
@@ -111,6 +112,14 @@ http://{user}-country-{country}-session-{session}:{pass}@{host}
 
 Por config (perfil) activás/desactivás el IP check y fijás el **score
 máximo aceptado** (0–100; 100 = máximo riesgo, umbral por defecto 30).
+**Los proxys del checker viven en la configuración GLOBAL** (Ajustes),
+no en el perfil.
+
+**FAIL-CLOSED**: con el check activo, la vista OBLIGATORIAMENTE pasa
+el score. Si el checker falla, la vista se bloquea completa (no hay
+fail-open) — y si cae `checker_max_failures` veces CONSECUTIVAS
+(ajuste global, default 5), **TODO el flujo se detiene** con el
+registro del error en el log y el job cerrado como `failed`.
 
 Con el check ACTIVO, cada IP de sesión pasa por este flujo:
 
@@ -131,13 +140,55 @@ Con el check ACTIVO, cada IP de sesión pasa por este flujo:
 - **Las IPs con buen score se RE-COMPRUEBAN** en visitas siguientes,
   porque el score cambia con el tiempo (una IP puede degradarse).
   Las de riesgo, nunca.
-- **Proxies del checker**: ipscore.me rate-limitea por IP, así que el
-  checker consulta a través de SUS PROPIOS proxies (CSV en la config).
-  Vacío = consultas directas (solo para pruebas, con warning en el log).
-- **Checker caído/bloqueado** → la vista continúa sin score con un
-  warn (fail-open): un 429 de ipscore.me no te frena el bot entero.
 - Con el check **DESACTIVADO** → ni consulta ni cache: el paso se
   salta por completo y el flujo es el clásico.
+
+### ⚙️ Ajustes globales
+
+Página **Ajustes** (por encima de los perfiles):
+
+- `checker_proxies`: CSV de proxys propios del checker — ipscore.me
+  rate-limitea por IP, así que el checker NO sale por los proxys del
+  bot. Vacío = consultas directas (solo pruebas, con warning).
+- `checker_max_failures`: caídas consecutivas que paran TODO el job.
+- `max_threads`: cap global de workers por job.
+- `ip_endpoint`: default para configs nuevas.
+
+### 📊 Estadísticas (por perfil y globales)
+
+**Tráfico bajo proxy, medido de verdad**: el forwarder del núcleo
+registra cada conexión con `{host, decision, bytes_up, bytes_down}` —
+solo la decisión `"proxy"` cuenta (lo directo jamás tocó el upstream).
+Por cada vista el runner vuelca eso a `traffic_log` y el log en vivo
+muestra cuánto pasó y el host top. En las páginas de estadísticas:
+
+- **Por perfil** (`📊` en el dashboard): gráfico de **pastel de vistas
+  por país** (SVG server-side), **tabla de hosts con su tráfico**,
+  tráfico total, y **velocidad**: vistas/min ahora, promedio
+  histórico, proyección por hora y por día.
+- **Globales** (`📊 Stats globales`): pastel por país de todos los
+  perfiles + todas las fuentes de tráfico por host con su bytes al
+  lado.
+- Requiere `allow_domains` en el perfil: sin allowlist no hay
+  forwarder y el tráfico va por el proxy nativo del kernel (invisible
+  a esta medición — se documenta, no se inventa).
+
+### ⏰ Programador (scheduler)
+
+En el form del perfil, campo **Programar disparo** (`datetime-local`):
+a esa hora local el runner dispara la config automáticamente
+(one-shot: se limpia al disparar). El dashboard muestra el ⏰ con la
+hora y un botón para cancelar. El scheduler corre cada 30s; si el
+disparo falla (núcleo, checker, proxy), el error queda registrado en
+Ajustes y el programa se limpia igual (sin reintentos infinitos).
+
+### 🎯 Selección humana de URLs
+
+Fiel al `HumanBiasedSelector` del FV3.0PLUS (verificado contra su
+código): refuerzo **ADITIVO** — `weights[selected] += 1.2` — que
+genera el sesgo orgánico suave (la favorita crece linealmente, no
+exponencialmente). Cada vista sortea la URL destino de la lista del
+perfil con esos pesos vivos.
 
 ### Scripts JS
 
@@ -153,20 +204,23 @@ antibrow_controller/
   __init__.py    create_app (factory Flask) + filtro from_json
   config.py      rutas y constantes
   db.py          SQLite WAL, conexiones de corto plazo por llamada
-  schema.sql     user · config · job · event · view_log · ip_cache
+  schema.sql     user · config · job · event · view_log · ip_cache ·
+                 setting (globals) · traffic_log
   auth.py        registro/login con hash de werkzeug + login_required
-  rotors.py      reglas puras: ruletas de pesos, sesgo humano de URLs,
-                 fbclid, referer por entorno (100% testeable offline)
+  rotors.py      reglas puras: ruletas de pesos, selector humano de
+                 URLs (refuerzo aditivo fiel al original), fbclid,
+                 referer por entorno (100% testeable offline)
   mapping.py     fila DB -> kwargs del núcleo; placeholders del proveedor
   ipcheck.py     puerto a ipscore + cache de IPs + decisión de riesgo
-  runner.py      JobRunner: N workers, ciclo por vista, stop interrumpible,
-                 ventana anti-IP-repetida, gate de score, cap de errores
-  routes_web.py  dashboard, CRUD de configs, launch/stop, vista de job
-  routes_api.py  JSON: /api/job/<id>/events?after=<cursor> (polling
-                 incremental del log) + /api/job/<id>/views
-templates/       dashboard · form seccionado (sliders de países) · job
+  settings.py    configuración GLOBAL (proxys del checker, caps)
+  stats.py       tráfico desde routing_log, pasteles SVG, velocidades
+  runner.py      JobRunner: N workers, fail-closed del checker, stop
+                 interrumpible, tráfico por vista, programador (30s)
+  routes_web.py  dashboard, CRUD, launch/stop, ajustes, estadísticas
+  routes_api.py  JSON/SVG: polling del log, stats por config, pasteles
+templates/       dashboard · form seccionado · job · ajustes · stats
 static/          style.css (dark) + app.js (polling, cero build)
-tests/           24 tests: rotors, mapping, db/runner, ipcheck
+tests/           33 tests: rotors, mapping, db/runner, ipcheck, stats
 scripts/         .js del usuario (PRE/POST)
 instance/        SQLite persistente (gitignored)
 ```
@@ -177,11 +231,11 @@ instance/        SQLite persistente (gitignored)
 python -m pytest tests -v
 ```
 
-24 tests 100% offline: ruletas de pesos, forma del fbclid, referer por
-entorno, placeholders de proxy (con la garantía de que `{country}` y
-`{session}` pasan intactos), esquema append-only, stats de jobs, y el
-flujo completo del ipcheck (cache de riesgo sin re-consulta, re-check
-de IPs buenas, fail-open sin cachear basura).
+33 tests 100% offline: ruletas de pesos, forma del fbclid, referer por
+entorno, placeholders de proxy, **selector humano con refuerzo aditivo
+verificado contra el original**, esquema append-only, stats de jobs,
+fail-closed del checker (caídas consecutivas matan el job), tráfico
+desde routing_log, pasteles SVG y ajustes globales.
 
 ## ⚖️ Trade-offs de v1 (a conciencia)
 

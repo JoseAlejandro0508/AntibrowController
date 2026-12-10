@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block title %}Ajustes globales · AntiBrow{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px;">
+<h1>Ajustes globales</h1>
+<p class="muted" style="margin-bottom:18px;">Lo que NO depende de un perfil: el proxy del checker, los caps del host y los defaults.</p>
+<form method="post">
+  <label>Proxies del CHECKER (CSV de URLs completas)</label>
+  <textarea class="mono" name="checker_proxies" rows="3" placeholder="http://user:pass@gate.vendor.com:8000,http://user:pass@g2.vendor.com:8000">{{ raw['checker_proxies'] }}</textarea>
+  <p class="hint">ipscore.me rate-limitea por IP: el checker sale por SUS propios proxies, no por los del bot. Vacío = consultas directas (solo pruebas, con warning en el log del job).</p>
+
+  <label>Caídas consecutivas del checker que DETIENEN el flujo</label>
+  <input type="number" name="checker_max_failures" value="{{ parsed['checker_max_failures'] }}" min="1" max="1000">
+  <p class="hint">Con el IP check activo el paso es obligatorio (fail-closed): sin score no hay vista. N caídas seguidas del checker paran TODO el job con registro del error.</p>
+
+  <label>Cap global de workers por job</label>
+  <input type="number" name="max_threads" value="{{ parsed['max_threads'] }}" min="1" max="256">
+
+  <label>Default de endpoint de check de IP (configs nuevas)</label>
+  <input class="mono" name="ip_endpoint" value="{{ raw['ip_endpoint'] }}">
+
+  {% if parsed['scheduler_last_error'] %}
+  <div class="flash">Error del programador: {{ parsed['scheduler_last_error'] }}</div>
+  {% endif %}
+
+  <div style="margin-top:24px;">
+    <input class="btn primary" type="submit" value="Guardar ajustes">
+    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">Cancelar</a>
+  </div>
+</form>
+</div>
+{% endblock %}

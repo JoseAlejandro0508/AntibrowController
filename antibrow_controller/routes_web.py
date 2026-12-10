@@ -23,6 +23,8 @@ from .auth import login_required
 from .db import db
 from .mapping import csv_list, parse_countries, script_path
 from .rotors import is_http_url
+from . import settings as global_settings
+from . import stats as stats_mod
 
 bp = Blueprint("web", __name__)
 
@@ -110,8 +112,7 @@ def config_from_form() -> Dict[str, Any]:
         "keep_profiles": 1 if request.form.get("keep_profiles") else 0,
         "ip_check_enabled": 1 if request.form.get("ip_check_enabled") else 0,
         "ip_check_max_score": _number("ip_check_max_score", 30, lo=0, hi=100),
-        "ip_check_proxies": json.dumps(
-            csv_list(request.form.get("ip_check_proxies", ""))),
+        "scheduled_at": (request.form.get("scheduled_at", "") or "").strip(),
     }
     if not columns["proxy_template"]:
         flash("La plantilla de proxy es obligatoria (usa {country}/{session} para que el nucleo rote).")
@@ -187,7 +188,7 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
         "ip_endpoint": text("ip_endpoint", "https://api.ipify.org/?format=json"),
         "ip_check_enabled": bool(num("ip_check_enabled", 0)),
         "ip_check_max_score": num("ip_check_max_score", 30),
-        "ip_check_proxies": as_csv("ip_check_proxies"),
+        "scheduled_at": text("scheduled_at", ""),
         "scripts_pre": as_csv("scripts_pre"),
         "scripts_post": as_csv("scripts_post"),
         "scroll_target": text("scroll_target", ""),
@@ -323,3 +324,81 @@ def job_view(job_id: int):
     row = get_config(job["config_id"], g.user["id"])
     stats = current_app.runner.job_stats(job_id)
     return render_template("job.html", job=job, config=row, stats=stats)
+
+
+# ----------------------------------------------------------------------
+# configuracion global (proxy del checker, caps, defaults)
+# ----------------------------------------------------------------------
+@bp.route("/settings", methods=("GET", "POST"))
+@login_required
+def settings_page():
+    if request.method == "POST":
+        values = {
+            "checker_proxies": csv_list(request.form.get("checker_proxies", "")),
+            "checker_max_failures": int(_number(
+                "checker_max_failures", 5, lo=1, hi=1000, integer=True)),
+            "max_threads": int(_number(
+                "max_threads", 32, lo=1, hi=256, integer=True)),
+            "ip_endpoint": request.form.get("ip_endpoint", "").strip()
+            or "https://api.ipify.org/?format=json",
+        }
+        global_settings.set_many(
+            {k: (", ".join(v) if isinstance(v, list) else v)
+             for k, v in values.items()})
+        flash("Ajustes guardados.")
+        return redirect(url_for("web.settings_page"))
+    return render_template("settings.html",
+                           raw=global_settings.raw_for_form(),
+                           parsed=global_settings.get_all())
+
+
+# ----------------------------------------------------------------------
+# estadisticas
+# ----------------------------------------------------------------------
+@bp.route("/stats")
+@login_required
+def stats_global():
+    uid = g.user["id"]
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT v.country, COUNT(*) c FROM view_log v"
+            " JOIN config cf ON cf.id = v.config_id"
+            " WHERE cf.author_id = ? GROUP BY v.country ORDER BY c DESC",
+            (uid,)).fetchall()
+        countries = {row["country"]: row["c"] for row in rows}
+        host_rows = conn.execute(
+            "SELECT t.host, SUM(t.bytes) b FROM traffic_log t"
+            " JOIN config cf ON cf.id = t.config_id"
+            " WHERE cf.author_id = ? GROUP BY t.host ORDER BY b DESC"
+            " LIMIT 30", (uid,)).fetchall()
+        hosts = [(row["host"], row["b"]) for row in host_rows]
+        total = conn.execute(
+            "SELECT COALESCE(SUM(t.bytes), 0) b FROM traffic_log t"
+            " JOIN config cf ON cf.id = t.config_id"
+            " WHERE cf.author_id = ?", (uid,)).fetchone()["b"]
+    return render_template("stats_global.html", countries=countries,
+                           hosts=hosts, total=total)
+
+
+@bp.route("/config/<int:config_id>/stats")
+@login_required
+def config_stats(config_id: int):
+    row = get_config(config_id, g.user["id"])
+    return render_template(
+        "stats_config.html", config=row,
+        countries=stats_mod.views_by_country(config_id),
+        hosts=stats_mod.traffic_by_host(config_id),
+        total=stats_mod.traffic_total(config_id),
+        velocity=stats_mod.velocity(config_id),
+        live=current_app.runner.live_job(config_id))
+
+
+@bp.route("/config/<int:config_id>/unschedule", methods=("POST",))
+@login_required
+def config_unschedule(config_id: int):
+    get_config(config_id, g.user["id"])
+    with db() as conn:
+        conn.execute(
+            "UPDATE config SET scheduled_at = '' WHERE id = ?", (config_id,))
+    flash("Programa cancelado.")
+    return redirect(url_for("web.dashboard"))

@@ -112,7 +112,6 @@ def behaviour(row: Any) -> Dict[str, Any]:
         # ip check (score de riesgo)
         "ip_check_enabled": bool(row["ip_check_enabled"]),
         "ip_check_max_score": float(row["ip_check_max_score"]),
-        "ip_check_proxies": json.loads(row["ip_check_proxies"] or "[]"),
         "inject_fbclid": bool(row["inject_fbclid"]),
         "scroll_target": (row["scroll_target"] or "").strip(),
         "scripts_pre": json.loads(row["scripts_pre"] or "[]"),

@@ -18,8 +18,9 @@
 
 <div class="stats">
   <div class="stat"><div class="k">Vistas válidas</div><div class="v" id="stViews">{{ stats['views'] }}</div></div>
-  <div class="stat"><div class="k">Skips (repetidas/riesgo)</div><div class="v" id="stSkipped">{{ stats['skipped'] }}</div></div>
+  <div class="stat"><div class="k">Skips (rep/riesgo/checker)</div><div class="v" id="stSkipped">{{ stats['skipped'] }}</div></div>
   <div class="stat"><div class="k">Errores</div><div class="v" id="stErrors">{{ stats['errors'] }}</div></div>
+  <div class="stat"><div class="k">Tráfico proxy</div><div class="v" style="font-size:18px;" id="stTraffic">{{ "%.2f" % ((stats['traffic_bytes'] or 0) / 1048576.0) }} MB</div></div>
   <div class="stat"><div class="k">Workers vivos</div><div class="v" id="stWorkers">{{ stats['workers_alive'] }}/{{ config['threads'] }}</div></div>
   <div class="stat"><div class="k">Objetivo</div><div class="v">{{ config['views'] }}</div></div>
 </div>

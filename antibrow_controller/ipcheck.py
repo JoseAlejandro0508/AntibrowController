@@ -79,10 +79,12 @@ def evaluate(ip: str, max_score: float, lookup: Callable[[str], Dict[str, Any]]
 
 
 def make_lookup(proxy_urls: list) -> Callable[[str], Dict[str, Any]]:
-    """Arma el callable que consulta ipscore con SUS proxies.
+    """Arma el callable que consulta ipscore con los proxies GLOBALES.
 
-    ``proxy_urls`` vacio -> ``allow_direct_fallback`` (solo pruebas: la
-    salida directa puede acabar rate-limited por ipscore.me).
+    ``proxy_urls`` viene de la configuracion global (settings.py) —
+    ipscore.me rate-limitea por IP, asi que el checker sale por sus
+    PROPIOS proxies, no por los del bot. Vacia -> allow_direct_fallback
+    (solo pruebas: la salida directa puede acabar rate-limited).
     Lazy import: la app y las configs funcionan sin ipscore instalado
     hasta que lanzas un job con ip check activo.
     """

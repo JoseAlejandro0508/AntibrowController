@@ -40,7 +40,7 @@ def make_row(**overrides) -> dict:
         "keep_profiles": 0,
         "ip_check_enabled": 1,
         "ip_check_max_score": 30,
-        "ip_check_proxies": json.dumps([]),
+        "scheduled_at": "",
         "inject_fbclid": 1,
         "scroll_target": "#countdown",
         "scripts_pre": json.dumps([]),
@@ -104,3 +104,5 @@ def test_behaviour_requiere_urls_validas():
     assert params["views"] == 5
     assert params["domains"] == ["destino.com"]
     assert params["countries"] == {"us": 70, "mx": 30}
+    assert params["ip_check_enabled"] is True
+    assert params["ip_check_max_score"] == 30

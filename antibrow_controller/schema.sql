@@ -47,9 +47,12 @@ CREATE TABLE IF NOT EXISTS config (
   ip_endpoint TEXT NOT NULL DEFAULT 'https://api.ipify.org/?format=json',
 
   -- ip check (score de riesgo via ipscore)
+  -- los proxies del checker viven en la config GLOBAL (tabla setting)
   ip_check_enabled INTEGER NOT NULL DEFAULT 0,
   ip_check_max_score REAL NOT NULL DEFAULT 30, -- score <= umbral: valida
-  ip_check_proxies TEXT NOT NULL DEFAULT '[]', -- JSON array: proxies del checker
+
+  -- programador: one-shot ISO local, vacio = sin programa
+  scheduled_at TEXT NOT NULL DEFAULT '',
 
   -- comportamiento en pagina
   scripts_pre TEXT NOT NULL DEFAULT '[]',   -- nombres de scripts/*.js
@@ -128,3 +131,24 @@ CREATE TABLE IF NOT EXISTS ip_cache (
   hits INTEGER NOT NULL DEFAULT 0,
   checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Configuracion GLOBAL del proyecto (proxy del checker, caps, defaults):
+-- key-value con defaults en codigo (ver settings.py).
+CREATE TABLE IF NOT EXISTS setting (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Trafico bajo proxy: un INSERT por host por vista (desde el
+-- routing_log del forwarder del nucleo — la verdad de red, auditable).
+CREATE TABLE IF NOT EXISTS traffic_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES job(id),
+  config_id INTEGER NOT NULL REFERENCES config(id),
+  ip TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_job ON traffic_log(job_id, id);
+CREATE INDEX IF NOT EXISTS idx_traffic_host ON traffic_log(host);

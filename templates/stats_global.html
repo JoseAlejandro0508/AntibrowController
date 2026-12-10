@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}Estadísticas globales · AntiBrow{% endblock %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+  <h1 style="margin:0;">Estadísticas globales</h1>
+  <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Volver</a>
+</div>
+
+<div class="stats">
+  <div class="stat"><div class="k">Vistas totales</div><div class="v">{{ countries.values() | sum }}</div></div>
+  <div class="stat"><div class="k">Tráfico total bajo proxy</div><div class="v">{{ "%.2f" % (total / 1048576.0) }} MB</div></div>
+  <div class="stat"><div class="k">Hosts distintos</div><div class="v">{{ hosts | length }}</div></div>
+</div>
+
+<div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+  <div class="card" style="padding:16px;">
+    <h2>Vistas por país (todos los perfiles)</h2>
+    <img src="{{ url_for('api.global_pie_svg') }}" alt="pasteles global por país">
+  </div>
+  <div class="card" style="padding:16px; flex:1; min-width:340px;">
+    <h2>Fuentes de tráfico bajo proxy (por host)</h2>
+    <div style="overflow-x:auto;">
+    <table>
+      <tr><th>Host</th><th style="text-align:right;">Tráfico</th></tr>
+      {% for host, byte_count in hosts %}
+      <tr>
+        <td class="mono">{{ host }}</td>
+        <td class="mono" style="text-align:right;">{{ "%.2f" % (byte_count / 1048576.0) }} MB</td>
+      </tr>
+      {% else %}
+      <tr><td class="muted" colspan="2">Todavía no pasó tráfico medible bajo proxy.</td></tr>
+      {% endfor %}
+    </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -26,8 +26,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import ipcheck, mapping, rotors
+from . import ipcheck, mapping, rotors, settings
 from .db import db
+from .stats import format_bytes, summarize_proxy_traffic
 
 # cap de intentos totales del job: vistas validas * esto + colchon.
 # Sin cap, un pool de proxies que devuelve siempre las mismas IPs
@@ -71,7 +72,7 @@ class _JobHandle:
         self.lock = threading.Lock()
         self.threads: List[threading.Thread] = []
         self.valid = 0          # vistas validas registradas
-        self.skipped = 0        # IPs repetidas descartadas
+        self.skipped = 0        # IPs repetidas/riesgo/checker-fail descartadas
         self.errors = 0
         self.attempts = 0
         self.views_target = views
@@ -80,6 +81,10 @@ class _JobHandle:
         self.mobile: Any = None
         self.picker: Optional[rotors.HumanUrlPicker] = None
         self.ip_lookup: Optional[Callable[[str], Dict[str, Any]]] = None
+        # fail-closed del checker: caidas CONSECUTIVAS que paran TODO
+        self.checker_failures = 0
+        self.checker_max_failures = 5
+        self.fatal: Optional[str] = None  # motivo del kill (job -> failed)
 
     def ticket(self) -> bool:
         """True si este worker puede intentar una vista mas."""
@@ -123,11 +128,55 @@ def log_event(job_id: int, worker: str = "", level: str = "info",
 
 
 class JobRunner:
-    """Singleton por app: lanca/para/consulta jobs."""
+    """Singleton por app: lanca/para/consulta jobs y dispara programas."""
 
     def __init__(self) -> None:
         self._jobs: Dict[int, _JobHandle] = {}
         self._lock = threading.Lock()
+        self._scheduler = threading.Thread(
+            target=self._schedule_loop, daemon=True, name="scheduler")
+        self._scheduler.start()
+
+    # ------------------------------------------------------------------
+    # programador (one-shot por config: fecha+hora local ISO)
+    # ------------------------------------------------------------------
+    def _schedule_loop(self) -> None:
+        """Cada 30s busca configs cuya hora llego y las dispara."""
+        while True:
+            time.sleep(30)
+            try:
+                self._run_due_schedules()
+            except Exception as exc:  # el scheduler nunca muere
+                try:
+                    settings.set_many({
+                        "scheduler_last_error":
+                            "{0}: {1}".format(type(exc).__name__, exc)})
+                except Exception:
+                    pass
+
+    def _run_due_schedules(self) -> None:
+        now_iso = time.strftime("%Y-%m-%dT%H:%M")
+        with db() as conn:
+            due = conn.execute(
+                "SELECT * FROM config WHERE scheduled_at != ''"
+                " AND scheduled_at <= ? ORDER BY scheduled_at",
+                (now_iso,)).fetchall()
+        for row in due:
+            # one-shot: se limpia SIEMPRE (lanze o falle) para no
+            # reintentar en cada vuelta del loop
+            with db() as conn:
+                conn.execute(
+                    "UPDATE config SET scheduled_at = '' WHERE id = ?",
+                    (row["id"],))
+            if self.live_job(row["id"]) is not None:
+                continue  # ya esta corriendo (se lanzo a mano antes)
+            try:
+                self.launch(row)
+            except Exception as exc:
+                settings.set_many({
+                    "scheduler_last_error":
+                        "perfil '{0}': {1}: {2}".format(
+                            row["name"], type(exc).__name__, exc)})
 
     # ------------------------------------------------------------------
     # consultas (para la UI)
@@ -163,6 +212,9 @@ class JobRunner:
             errors = conn.execute(
                 "SELECT COUNT(*) c FROM event WHERE job_id = ? AND level = 'error'",
                 (job_id,)).fetchone()["c"]
+            traffic = conn.execute(
+                "SELECT COALESCE(SUM(bytes), 0) b FROM traffic_log"
+                " WHERE job_id = ?", (job_id,)).fetchone()["b"]
         return {
             "status": row["status"] if row else "unknown",
             "started": row["started"] if row else None,
@@ -170,6 +222,7 @@ class JobRunner:
             "views": done,
             "skipped": skipped,
             "errors": errors,
+            "traffic_bytes": traffic,
             "workers_alive": alive,
             "running": bool(row and row["status"] in ("running", "stopping")),
         }
@@ -178,13 +231,19 @@ class JobRunner:
     # control
     # ------------------------------------------------------------------
     def launch(self, config_row: Any) -> int:
-        """Crea el job y larga los workers. Devuelve el job_id."""
+        """Crea el job y larga los workers. Devuelve el job_id.
+
+        Orden deliberado: TODO lo que puede fallar (params, nucleo,
+        checker) se construye ANTES del INSERT del job — un launch
+        fallido no deja jobs huerfanos en la DB.
+        """
         from antibrow_mobile import MobileAntiBrow  # lazy: la UI anda sin nucleo
 
         config_id = config_row["id"]
         if self.live_job(config_id) is not None:
             raise RuntimeError("ya hay un job activo para esta config")
 
+        global_settings = settings.get_all()
         params = mapping.behaviour(config_row)  # valida URLs
         kwargs = mapping.core_kwargs(config_row)
         proxy = kwargs.get("proxy") or ""
@@ -196,40 +255,50 @@ class JobRunner:
                 "con pesos — agregalos en la seccion Proxy")
 
         threads_n = max(1, int(config_row["threads"]))
+        threads_n = min(threads_n, int(global_settings["max_threads"]))
+
+        handle = _JobHandle(
+            job_id=0, config_id=config_id,
+            views=max(1, int(config_row["views"])))
+        handle.mobile = MobileAntiBrow(**kwargs)
+        handle.behaviour = params
+        handle.picker = rotors.HumanUrlPicker(params["urls"])
+        handle.checker_max_failures = max(
+            1, int(global_settings["checker_max_failures"]))
+
+        # ip check por job: un checker reutiliza la rotacion de proxys.
+        # FAIL-CLOSED: con el check activo la vista OBLIGATORIAMENTE
+        # pasa el score — sin score no hay vista.
+        if params["ip_check_enabled"]:
+            handle.ip_lookup = ipcheck.make_lookup(
+                global_settings["checker_proxies"])
+
         with db() as conn:
             cursor = conn.execute(
                 "INSERT INTO job (config_id, author_id) VALUES (?, ?)",
                 (config_row["id"], config_row["author_id"]))
-            job_id = int(cursor.lastrowid)
+            handle.job_id = int(cursor.lastrowid)
 
-        handle = _JobHandle(
-            job_id, config_id, views=max(1, int(config_row["views"])))
-        handle.mobile = MobileAntiBrow(**kwargs)
-        handle.behaviour = params
-        handle.picker = rotors.HumanUrlPicker(params["urls"])
+        if handle.ip_lookup is not None and not global_settings["checker_proxies"]:
+            log_event(handle.job_id, level="warn", kind="ip_check",
+                      detail="checker sin proxies globales: consultas "
+                              "directas a ipscore.me (solo pruebas) — "
+                              "configuralas en Ajustes")
 
-        # ip check por job: un checker reutiliza la rotacion de proxys
-        if params["ip_check_enabled"]:
-            handle.ip_lookup = ipcheck.make_lookup(params["ip_check_proxies"])
-            if not params["ip_check_proxies"]:
-                log_event(job_id, level="warn", kind="ip_check",
-                          detail="checker sin proxies propios: consultas "
-                                  "directas a ipscore.me (solo pruebas)")
-
-        log_event(job_id, kind="job_start", level="info",
+        log_event(handle.job_id, kind="job_start", level="info",
                   detail="job lanzado: {0} vistas objetivo, {1} workers".format(
                       handle.views_target, threads_n))
 
         for i in range(threads_n):
             t = threading.Thread(
                 target=self._worker, args=(handle, "w{0}".format(i + 1)),
-                daemon=True, name="job{0}-w{1}".format(job_id, i + 1))
+                daemon=True, name="job{0}-w{1}".format(handle.job_id, i + 1))
             handle.threads.append(t)
             t.start()
 
         with self._lock:
-            self._jobs[job_id] = handle
-        return job_id
+            self._jobs[handle.job_id] = handle
+        return handle.job_id
 
     def stop(self, job_id: int) -> None:
         handle = self._jobs.get(job_id)
@@ -271,6 +340,28 @@ class JobRunner:
                    handle.stop)
         self._worker_exit(handle, worker)
 
+    def _register_checker_failure(self, handle: _JobHandle) -> bool:
+        """Caida consecutiva del checker. True = ya mato el job entero.
+
+        Un check exitoso (score ok o risk) resetea el contador en el
+        gate. Llegar al limite setea stop + fatal: el job cierra como
+        ``failed`` con registro del error en el log.
+        """
+        with handle.lock:
+            handle.checker_failures += 1
+            if handle.fatal is not None:
+                return True  # ya lo matamos antes
+            if handle.checker_failures < handle.checker_max_failures:
+                return False
+            handle.fatal = "checker: {0} caidas consecutivas".format(
+                handle.checker_failures)
+        handle.stop.set()
+        with db() as conn:
+            conn.execute(
+                "UPDATE job SET status = 'failed' WHERE id = ? AND "
+                "status IN ('running', 'stopping')", (handle.job_id,))
+        return True
+
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:
         with handle.lock:
             alive = sum(1 for t in handle.threads if t.is_alive() and t is not threading.current_thread())
@@ -279,7 +370,9 @@ class JobRunner:
         if alive > 0:
             return
         # el ultimo que apaga la luz cierra el job
-        if handle.valid >= handle.views_target:
+        if handle.fatal is not None:
+            status = "failed"  # kill por checker muerto (fail-closed)
+        elif handle.valid >= handle.views_target:
             status = "done"
         elif handle.stop.is_set():
             status = "stopped"
@@ -341,11 +434,13 @@ class JobRunner:
                               cfg["ip_reuse_days"]))
                 return  # no cuenta como vista ni como error
 
-            # 2b. ip check: score de riesgo con cache-first (ver ipcheck.py)
+            # 2b. ip check FAIL-CLOSED: con el check activo, la vista
+            # OBLIGATORIAMENTE pasa el score. Sin score no hay vista.
             if cfg["ip_check_enabled"] and ip:
                 result = ipcheck.evaluate(
                     ip, cfg["ip_check_max_score"], handle.ip_lookup)
                 if result["verdict"] == "risk":
+                    handle.checker_failures = 0  # el checker respondio
                     handle.mark_skip()
                     log_event(
                         handle.job_id, worker, level="skip",
@@ -359,16 +454,35 @@ class JobRunner:
                                     result["score"], cfg["ip_check_max_score"])))
                     return  # cerrada en el finally; proxima iteracion
                 if result["verdict"] == "unknown":
-                    log_event(handle.job_id, worker, level="warn",
-                              kind="ip_check", ip=ip,
-                              detail="check fallo, la vista sigue sin score: "
-                                     "{0}".format(result["error"]))
-                else:
-                    log_event(handle.job_id, worker, kind="ip_score", ip=ip,
-                              country=country or "",
-                              detail="score {0} <= {1} ({2}) — ok".format(
-                                  result["score"], cfg["ip_check_max_score"],
-                                  result["level"] or "sin nivel"))
+                    # FAIL-CLOSED: la vista se bloquea completa. Y si el
+                    # checker cae MUY seguido, TODO el flujo se detiene.
+                    handle.mark_skip()
+                    if self._register_checker_failure(handle):
+                        log_event(
+                            handle.job_id, worker, level="error",
+                            kind="checker_dead",
+                            ip=ip, country=country or "",
+                            detail="CHECKER CAIDO: {0} caidas consecutivas "
+                                   "({1}) — FLUJO DETENIDO. Registro del "
+                                   "error: {2}".format(
+                                       handle.checker_max_failures,
+                                       "checker_max_failures en Ajustes",
+                                       result["error"]))
+                    else:
+                        log_event(
+                            handle.job_id, worker, level="warn",
+                            kind="ip_check_fail",
+                            ip=ip, country=country or "",
+                            detail="checker fallo — VISTA BLOQUEADA (fail-"
+                                   "closed): {0}".format(result["error"]))
+                    return  # bloqueada; proxima iteracion
+                # score ok
+                handle.checker_failures = 0
+                log_event(handle.job_id, worker, kind="ip_score", ip=ip,
+                          country=country or "",
+                          detail="score {0} <= {1} ({2}) — ok".format(
+                              result["score"], cfg["ip_check_max_score"],
+                              result["level"] or "sin nivel"))
 
             # 3. URL destino + fbclid
             url = handle.picker.choose()
@@ -440,18 +554,51 @@ class JobRunner:
                       detail="vista {0}/{1} registrada".format(
                           handle.valid, handle.views_target))
         finally:
-            self._close_session(handle, worker, browser, profile)
+            self._close_session(handle, worker, browser, profile, ip)
 
     def _close_session(self, handle: _JobHandle, worker: str,
-                        browser: Any, profile: str) -> None:
+                        browser: Any, profile: str,
+                        ip: Optional[str] = None) -> None:
         try:
             browser.close()
         except Exception:
             pass
+        self._log_proxy_traffic(handle, worker, browser, ip)
         if not handle.behaviour["keep_profiles"]:
             directory = Path(browser.identity.get("profile_dir") or "")
             if directory and directory.is_dir():
                 shutil.rmtree(directory, ignore_errors=True)
+
+    def _log_proxy_traffic(self, handle: _JobHandle, worker: str,
+                           browser: Any, ip: Optional[str]) -> None:
+        """Trafico bajo proxy de ESTA vista, desde el routing_log.
+
+        El forwarder del nucleo deja {host, decision, bytes_up,
+        bytes_down} por conexion — solo decision "proxy" cuenta: lo
+        directo jamas toco el upstream. Los bytes finales se asignan
+        cuando mueren las conexiones: breve espera post-close y
+        snapshot. Sin allow_domains no hay forwarder -> sin medicion
+        (el navegador uso el proxy nativo del kernel, invisible aca).
+        """
+        routing_log = getattr(browser, "routing_log", None)
+        if not routing_log:
+            return
+        time.sleep(0.35)  # drenar los handlers del forwarder
+        hosts = summarize_proxy_traffic(routing_log)
+        if not hosts:
+            return
+        total = sum(hosts.values())
+        with db() as conn:
+            for host, byte_count in hosts.items():
+                conn.execute(
+                    "INSERT INTO traffic_log (job_id, config_id, ip, host,"
+                    " bytes) VALUES (?, ?, ?, ?, ?)",
+                    (handle.job_id, handle.config_id, ip or "", host,
+                     byte_count))
+        top = max(hosts.items(), key=lambda kv: kv[1])[0]
+        log_event(handle.job_id, worker, kind="traffic", ip=ip or "",
+                  detail="{0} bajo proxy en {1} hosts — top: {2}".format(
+                      format_bytes(total), len(hosts), top))
 
     def _clicks(self, handle: _JobHandle, worker: str, page: Any,
                 cfg: Dict[str, Any], rng: random.Random) -> None:

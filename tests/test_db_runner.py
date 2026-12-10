@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
-from antibrow_controller.runner import JobRunner, log_event
+from antibrow_controller.runner import (
+    JobRunner,
+    _JobHandle,
+    log_event,
+)
+
+
+def _seed(conn) -> int:
+    """user + config + job; devuelve job_id."""
+    conn.execute("INSERT INTO user (username, password_hash)"
+                 " VALUES ('t', 'x')")
+    conn.execute(
+        "INSERT INTO config (author_id, name, urls, proxy_template)"
+        " VALUES (1, 'c', '[]', 'http://u@h:1')")
+    cursor = conn.execute("INSERT INTO job (config_id, author_id)"
+                          " VALUES (1, 1)")
+    return int(cursor.lastrowid)
 
 
 def test_schema_y_eventos_append_only(tmp_db):
@@ -75,3 +91,57 @@ def test_cleanup_interrupted_cierra_jobs_huerfanos(tmp_db):
         row = conn.execute("SELECT status, ended FROM job").fetchone()
     assert row["status"] == "failed"
     assert row["ended"] is not None
+
+
+# ----------------------------------------------------------------------
+# fail-closed del checker: caidas consecutivas paran TODO el flujo
+# ----------------------------------------------------------------------
+def test_checker_failures_consecutivas_matan_el_job(tmp_db):
+    with tmp_db.db() as conn:
+        job_id = _seed(conn)
+    handle = _JobHandle(job_id=job_id, config_id=1, views=10)
+    handle.checker_max_failures = 3
+    runner = JobRunner()
+
+    # 1 y 2: solo contan, el flujo sigue
+    assert runner._register_checker_failure(handle) is False
+    assert runner._register_checker_failure(handle) is False
+    assert not handle.stop.is_set()
+
+    # 3: KILL — stop, fatal y job failed en DB
+    assert runner._register_checker_failure(handle) is True
+    assert handle.stop.is_set()
+    assert handle.fatal and "3 caidas" in handle.fatal
+    with tmp_db.db() as conn:
+        row = conn.execute("SELECT status FROM job WHERE id = ?",
+                           (job_id,)).fetchone()
+    assert row["status"] == "failed"
+
+    # ya muerto: no re-cuenta, sigue devolviendo True
+    assert runner._register_checker_failure(handle) is True
+
+
+def test_checker_failure_resetea_con_exito_y_job_stats_trafico(tmp_db):
+    with tmp_db.db() as conn:
+        job_id = _seed(conn)
+        conn.execute(
+            "INSERT INTO traffic_log (job_id, config_id, ip, host, bytes)"
+            " VALUES (?, 1, '1.2.3.4', 'destino.com', 53200)",
+            (job_id,))
+        conn.execute(
+            "INSERT INTO traffic_log (job_id, config_id, ip, host, bytes)"
+            " VALUES (?, 1, '1.2.3.4', 'ads.destino.com', 2100)",
+            (job_id,))
+
+    stats = JobRunner().job_stats(job_id)
+    assert stats["traffic_bytes"] == 53200 + 2100
+
+    # el gate resetea a 0 con un check exitoso: la cuenta es de
+    # CONSECUTIVOS, no acumulada
+    handle = _JobHandle(job_id=job_id, config_id=1, views=10)
+    handle.checker_max_failures = 2
+    runner = JobRunner()
+    assert runner._register_checker_failure(handle) is False
+    handle.checker_failures = 0  # un ip_score ok paso por el medio
+    assert runner._register_checker_failure(handle) is False
+    assert not handle.stop.is_set()
