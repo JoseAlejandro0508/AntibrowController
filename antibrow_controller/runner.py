@@ -23,6 +23,7 @@ import random
 import shutil
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -272,6 +273,18 @@ class JobRunner:
         if params["ip_check_enabled"]:
             handle.ip_lookup = ipcheck.make_lookup(
                 global_settings["checker_proxies"])
+
+        # solo first-party: guard del nucleo (ver mapping.make_solo_first_party).
+        # Parties = hosts de las URLs del perfil (first-party por
+        # definicion) + los extra configurados + el host del check de IP
+        # (si no, el guard abortaria el paso 1 del ciclo de cada vista).
+        if params["sfp_enabled"]:
+            parties = set(params["domains"]) | set(params["sfp_domains"])
+            ip_host = urllib.parse.urlsplit(params["ip_endpoint"]).hostname
+            if ip_host:
+                parties.add(ip_host)
+            kwargs["on_request"] = mapping.make_solo_first_party(
+                sorted(parties))
 
         with db() as conn:
             cursor = conn.execute(

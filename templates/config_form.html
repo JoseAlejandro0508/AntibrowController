@@ -136,11 +136,15 @@
       <label for="allow_domains">Dominios habilitados (por el proxy) — CSV</label>
       <textarea name="allow_domains" id="allow_domains" class="mono" placeholder="destino.com, cdn.destino.com">{{ val('allow_domains') }}</textarea>
       <p class="hint">Vacío = TODO por el proxy. Sin allowlist no hay medición de tráfico (no hay forwarder).</p>
-    </div>
-    <div>
       <label for="blocked_patterns">Patrones bloqueados (abort pre-red) — CSV</label>
       <textarea name="blocked_patterns" id="blocked_patterns" class="mono" placeholder="doubleclick.net, .jpg, .mp4">{{ val('blocked_patterns') }}</textarea>
-      <p class="hint">cero bytes para lo que matchee</p>
+      <p class="hint">cero bytes para lo que matchee (corre ANTES del solo first-party)</p>
+    </div>
+    <div>
+      <div class="checkline">{{ check('sfp_enabled', d['sfp_enabled']) }}<label for="sfp_enabled">Solo first-party — aborta toda request de terceros</label></div>
+      <label for="sfp_domains">Dominios first-party extra (CSV)</label>
+      <textarea name="sfp_domains" id="sfp_domains" class="mono" placeholder="redirect-destino.com, cdn-destino.com">{{ val('sfp_domains') }}</textarea>
+      <p class="hint">Los dominios de tus URLs y el check de IP entran <strong>solos</strong>; acá van redirects y CDNs del mismo sitio. Match exacto/subdominios — <strong>nunca</strong> substring. Sin terceros colgados, el <code>load</code> llega determinista.</p>
     </div>
   </fieldset>
 

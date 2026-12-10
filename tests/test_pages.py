@@ -39,6 +39,7 @@ CONFIG_FORM = {
     "allow_domains": "destino.com", "blocked_patterns": "",
     "ip_endpoint": "https://api.ipify.org/?format=json",
     "ip_check_enabled": "on", "ip_check_max_score": "30",
+    "sfp_enabled": "on", "sfp_domains": "redirect-destino.com",
     "scheduled_at": "", "scripts_pre": "", "scripts_post": "",
     "scroll_target": "", "inject_fbclid": "on", "keep_profiles": "",
     "click_targets": "", "ads_click": "", "ads_host_attr": "",
@@ -70,7 +71,7 @@ def test_config_new_form_render(client):
     r = client.get("/config/new")
     assert r.status_code == 200
     for marker in (b"01", b"OBJETIVO", b"PROXY", b"IP CHECK", b"CLICKS",
-                   b"datetime-local"):
+                   b"datetime-local", b"Solo first-party", b"sfp_domains"):
         assert marker in r.data
 
 

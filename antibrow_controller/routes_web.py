@@ -97,6 +97,8 @@ def config_from_form() -> Dict[str, Any]:
         "geo_probe": 1 if request.form.get("geo_probe") else 0,
         "allow_domains": json.dumps(csv_list(request.form.get("allow_domains", ""))),
         "blocked_patterns": json.dumps(csv_list(request.form.get("blocked_patterns", ""))),
+        "sfp_enabled": 1 if request.form.get("sfp_enabled") else 0,
+        "sfp_domains": json.dumps(csv_list(request.form.get("sfp_domains", ""))),
         "ip_endpoint": request.form.get("ip_endpoint", "").strip()
         or "https://api.ipify.org/?format=json",
         "scripts_pre": json.dumps(csv_list(request.form.get("scripts_pre", ""))),
@@ -185,6 +187,8 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
         "geo_probe": bool(num("geo_probe", 1)),
         "allow_domains": as_csv("allow_domains"),
         "blocked_patterns": as_csv("blocked_patterns"),
+        "sfp_enabled": bool(num("sfp_enabled", 0)),
+        "sfp_domains": as_csv("sfp_domains"),
         "ip_endpoint": text("ip_endpoint", "https://api.ipify.org/?format=json"),
         "ip_check_enabled": bool(num("ip_check_enabled", 0)),
         "ip_check_max_score": num("ip_check_max_score", 30),

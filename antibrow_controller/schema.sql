@@ -46,6 +46,12 @@ CREATE TABLE IF NOT EXISTS config (
   blocked_patterns TEXT NOT NULL DEFAULT '[]', -- JSON array -> abort pre-red
   ip_endpoint TEXT NOT NULL DEFAULT 'https://api.ipify.org/?format=json',
 
+  -- solo first-party (guard del nucleo, ver mapping.make_solo_first_party):
+  -- aborta toda request cuya host NO sea party (match exacto o sufijo
+  -- con punto, JAMAS substring — semantica de examples/firewallTest.py)
+  sfp_enabled INTEGER NOT NULL DEFAULT 0,
+  sfp_domains TEXT NOT NULL DEFAULT '[]',  -- JSON array: parties extra
+
   -- ip check (score de riesgo via ipscore)
   -- los proxies del checker viven en la config GLOBAL (tabla setting)
   ip_check_enabled INTEGER NOT NULL DEFAULT 0,

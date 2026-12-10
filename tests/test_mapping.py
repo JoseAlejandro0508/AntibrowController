@@ -10,6 +10,7 @@ from antibrow_controller.mapping import (
     behaviour,
     core_kwargs,
     csv_list,
+    make_solo_first_party,
     parse_countries,
     resolve_proxy,
 )
@@ -41,6 +42,8 @@ def make_row(**overrides) -> dict:
         "ip_check_enabled": 1,
         "ip_check_max_score": 30,
         "scheduled_at": "",
+        "sfp_enabled": 0,
+        "sfp_domains": json.dumps(["redirect-destino.com"]),
         "inject_fbclid": 1,
         "scroll_target": "#countdown",
         "scripts_pre": json.dumps([]),
@@ -106,3 +109,59 @@ def test_behaviour_requiere_urls_validas():
     assert params["countries"] == {"us": 70, "mx": 30}
     assert params["ip_check_enabled"] is True
     assert params["ip_check_max_score"] == 30
+    assert params["sfp_domains"] == ["redirect-destino.com"]
+
+
+# ----------------------------------------------------------------------
+# solo first-party — semantica EXACTA de examples/firewallTest.py
+# ----------------------------------------------------------------------
+class _FakeRoute:
+    def __init__(self):
+        self.aborted = None
+
+    def abort(self, reason):
+        self.aborted = reason
+
+
+def _req(url):
+    class R:
+        pass
+    r = R()
+    r.url = url
+    return r
+
+
+def test_sfp_match_exacto_y_sufijo():
+    guard = make_solo_first_party(["destino.com", "CDN.Destino.com "])
+
+    # party exacta y subdominios: siguen normal (None)
+    assert guard(_FakeRoute(), _req("https://destino.com/pagina")) is None
+    assert guard(_FakeRoute(), _req("https://www.destino.com/x")) is None
+    assert guard(_FakeRoute(), _req("https://cdn.destino.com/a.js")) is None
+
+    # tercero: abort + True (manejado)
+    route = _FakeRoute()
+    assert guard(route, _req("https://doubleclick.net/ad")) is True
+    assert route.aborted == "blockedbyclient"
+
+
+def test_sfp_nunca_substring():
+    """La diferencia clave con allow_domains: un host creado para colar
+    (party.com.evil.net) NO pasa el guard."""
+    guard = make_solo_first_party(["destino.com"])
+    route = _FakeRoute()
+    assert guard(route, _req("https://destino.com.evil.net/x")) is True
+    assert route.aborted == "blockedbyclient"
+
+
+def test_sfp_hosts_sin_hostname_ni_tocar():
+    guard = make_solo_first_party(["destino.com"])
+    assert guard(_FakeRoute(), _req("about:blank")) is None
+    assert guard(_FakeRoute(), _req("data:text/html,hola")) is None
+
+
+def test_sfp_parties_vacias_abortan_todo_lo_con_host():
+    guard = make_solo_first_party(["  "])
+    route = _FakeRoute()
+    assert guard(route, _req("https://destino.com/x")) is True
+    assert route.aborted == "blockedbyclient"

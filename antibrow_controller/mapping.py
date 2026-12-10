@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from .config import SCRIPTS_DIR
 from .rotors import domains_of, is_http_url
@@ -92,6 +92,40 @@ def core_kwargs(row: Any) -> Dict[str, Any]:
     }
 
 
+def make_solo_first_party(parties: List[str]) -> Callable[..., Optional[bool]]:
+    """``on_request`` del nucleo: aborta toda request NO first-party.
+
+    Fiel a ``examples/firewallTest.py`` del nucleo (verificado contra
+    su codigo, semantica exacta):
+
+    * match de host EXACTO o sufijo con punto (``host == p`` o
+      ``host.endswith("." + p)``) — JAMAS substring: un host creado
+      para colar (``party.com.evil.net``) NO pasa. Diferencia clave
+      con ``allow_domains`` (substring): este guard decide EXISTENCIA
+      pre-red, no ruteo.
+    * hosts sin hostname (``about:``, ``data:``, ``blob:``) -> ``None``
+      (ni tocar).
+    * party -> ``None`` (sigue normal; ``blocked_patterns`` ya corrio
+      ANTES en el orden del handler del firewall del nucleo).
+    * tercero -> ``route.abort("blockedbyclient")`` + ``True``: cero
+      bytes, y el ``load`` de la pagina llega determinista (sin
+      header-bidding colgado — medido en el nucleo).
+    """
+    allowed = sorted({str(p).lower().strip() for p in parties
+                      if str(p).strip()})
+
+    def on_request(route, request) -> Optional[bool]:
+        host = (urllib.parse.urlsplit(request.url).hostname or "").lower()
+        if not host:
+            return None  # about:, data:, blob: — ni tocar
+        if any(host == p or host.endswith("." + p) for p in allowed):
+            return None  # first-party: sigue normal
+        route.abort("blockedbyclient")  # terceros: fuera, cero trafico
+        return True
+
+    return on_request
+
+
 def behaviour(row: Any) -> Dict[str, Any]:
     """Fila de config -> parametros de comportamiento del worker."""
     urls = [u for u in json.loads(row["urls"]) if is_http_url(u)]
@@ -112,6 +146,9 @@ def behaviour(row: Any) -> Dict[str, Any]:
         # ip check (score de riesgo)
         "ip_check_enabled": bool(row["ip_check_enabled"]),
         "ip_check_max_score": float(row["ip_check_max_score"]),
+        # solo first-party (guard del nucleo)
+        "sfp_enabled": bool(row["sfp_enabled"]),
+        "sfp_domains": json.loads(row["sfp_domains"] or "[]"),
         "inject_fbclid": bool(row["inject_fbclid"]),
         "scroll_target": (row["scroll_target"] or "").strip(),
         "scripts_pre": json.loads(row["scripts_pre"] or "[]"),

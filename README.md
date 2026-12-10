@@ -106,6 +106,15 @@ http://{user}-country-{country}-session-{session}:{pass}@{host}
 - `allow_domains` (CSV): esos dominios salen por el proxy, todo lo
   demás sale directo (forwarder local; el upstream solo ve allowlist).
 - `blocked_patterns` (CSV): abort pre-red, cero bytes.
+- **Solo first-party** (checkbox + dominios extra): el guard del núcleo
+  — aborta toda request de terceros pre-red (semántica exacta de
+  `examples/firewallTest.py`: match de host **exacto o subdominio**,
+  NUNCA substring — `party.com.evil.net` no cuela). Los dominios de tus
+  URLs y el endpoint de check de IP entran solos; el campo extra es
+  para redirects/CDNs del mismo sitio. Beneficio medido en el núcleo:
+  sin terceros colgados, el evento `load` llega determinista. Y las
+  stats de tráfico quedan limpias de ad-tech (abort pre-red = cero
+  bytes para terceros).
 - El endpoint de check de IP se agrega solo a la allowlist.
 
 ### 🛡️ IP Check — score de riesgo (integración con ipscore)
