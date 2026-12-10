@@ -126,6 +126,15 @@ def config_from_form() -> Dict[str, Any]:
     if not columns["proxy_template"]:
         flash("La plantilla de proxy es obligatoria (usa {country}/{session} para que el nucleo rote).")
         return {}
+    # guard anti-horneado: el dashboard de NodeMaven genera usernames con
+    # -country-gb-... ya horneados; sumarle la plantilla con {country}
+    # manda DOS country al gateway (medido: HTTP 406, auth rechazada)
+    if "{country}" in columns["proxy_template"] and "-country-" in columns["proxy_user"]:
+        flash("Tu proxy user ya trae -country- horneado y la plantilla agrega"
+              " {country}: el gateway recibiria parametros contradictorios"
+              " (HTTP 406). Poné SOLO el username base en el campo user y"
+              " deja que la plantilla agrege -country-.")
+        return {}
     # validacion cruzada: {country} sin paises = launch muerto
     if "{country}" in columns["proxy_template"] and not json.loads(columns["countries"]):
         flash("La plantilla usa {country}: defini paises con pesos en la seccion Proxy.")
@@ -165,6 +174,11 @@ def _providers_from_form() -> str | None:
     for item in items:
         if not isinstance(item, dict) or not str(item.get("template", "")).strip():
             flash("Cada proveedor adicional necesita su plantilla.")
+            return None
+        if "{country}" in str(item.get("template", "")) and \
+                "-country-" in str(item.get("user", "")):
+            flash("Un proveedor adicional trae -country- horneado en el user"
+                  " y {country} en la plantilla: quitá uno de los dos.")
             return None
         clean.append({
             "template": str(item.get("template", "")).strip(),

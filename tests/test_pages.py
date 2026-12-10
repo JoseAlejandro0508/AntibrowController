@@ -7,44 +7,7 @@ revienta en Jinja falla aca antes que en el navegador.
 
 from __future__ import annotations
 
-import pytest
-
-from antibrow_controller import create_app
-import antibrow_controller.db as db_mod
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "web.sqlite")
-    db_mod.init_db()
-    app = create_app()
-    app.config["TESTING"] = True
-    with app.test_client() as c:
-        c.post("/register", data={"username": "op", "password": "x"})
-        c.post("/login", data={"username": "op", "password": "x"})
-        yield c
-
-
-CONFIG_FORM = {
-    "name": "perfil-uno",
-    "urls": "https://destino.com/a\nhttps://destino.com/b",
-    "views": "5", "threads": "1",
-    "time_sleep": "30", "time_jitter": "20", "pause": "5",
-    "proxy_template": "http://{user}-country-{country}-session-{session}:{pass}@{host}",
-    "proxy_user": "u", "proxy_pass": "p", "proxy_host": "g:1",
-    "countries": "us,mx", "country_weights": "us:70,mx:30",
-    "env_facebook_app": "85", "env_chrome_facebook": "15",
-    "referer_mode": "auto", "custom_referer": "",
-    "headless": "", "real_fingerprint": "", "geo_probe": "on",
-    "allow_domains": "destino.com", "blocked_patterns": "",
-    "ip_endpoint": "https://api.ipify.org/?format=json",
-    "ip_check_enabled": "on", "ip_check_max_score": "30",
-    "sfp_enabled": "on", "sfp_domains": "redirect-destino.com",
-    "scheduled_at": "", "scripts_pre": "", "scripts_post": "",
-    "scroll_target": "", "inject_fbclid": "on", "keep_profiles": "",
-    "click_targets": "", "ads_click": "", "ads_host_attr": "",
-    "ads_selector": "", "click_prob": "0",
-}
+from conftest import CONFIG_FORM
 
 
 def _make_config(client) -> int:
@@ -118,6 +81,8 @@ def test_stats_pages_y_pies(client):
 
 
 def test_login_gate_para_usuarios_sin_sesion(tmp_path, monkeypatch):
+    import antibrow_controller.db as db_mod
+    from antibrow_controller import create_app
     monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "anon.sqlite")
     db_mod.init_db()
     app = create_app()
