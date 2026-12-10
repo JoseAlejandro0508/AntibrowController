@@ -1,0 +1,4 @@
+flask>=3.0
+pytest>=8.0
+# el nucleo va instalado desde el repo hermano (editable):
+#   pip install -e ../antibrow-mobile
