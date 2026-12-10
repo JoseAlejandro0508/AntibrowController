@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS config (
   proxy_pass TEXT DEFAULT '',
   proxy_host TEXT DEFAULT '',
   countries TEXT NOT NULL DEFAULT '{}',  -- JSON {codigo: peso}
+  -- multi-proveedor: JSON array de proveedores extra (el principal son
+  -- las columnas de arriba); tras N IPs repetidas CONSECUTIVAS el
+  -- runner brinca al siguiente (round-robin). 0 = un solo proveedor.
+  proxy_providers TEXT NOT NULL DEFAULT '[]',
+  provider_switch_after INTEGER NOT NULL DEFAULT 0,
 
   -- identidad
   env_probabilities TEXT NOT NULL DEFAULT '{"facebook_app": 85, "chrome_facebook": 15}',

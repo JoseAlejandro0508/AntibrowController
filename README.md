@@ -173,14 +173,29 @@ muestra cuánto pasó y el host top. En las páginas de estadísticas:
 
 - **Por perfil** (`📊` en el dashboard): gráfico de **pastel de vistas
   por país** (SVG server-side), **tabla de hosts con su tráfico**,
-  tráfico total, y **velocidad**: vistas/min ahora, promedio
+  tráfico total, **rendimiento del proxy** (`1 GB ≈ N vistas` según tu
+  consumo promedio real) y **velocidad**: vistas/min ahora, promedio
   histórico, proyección por hora y por día.
 - **Globales** (`📊 Stats globales`): pastel por país de todos los
   perfiles + todas las fuentes de tráfico por host con su bytes al
-  lado.
+  lado + rendimiento global por GB.
 - Requiere `allow_domains` en el perfil: sin allowlist no hay
   forwarder y el tráfico va por el proxy nativo del kernel (invisible
   a esta medición — se documenta, no se inventa).
+
+### 🔁 Multi-proveedor con failover
+
+Un perfil puede llevar **varios proveedores de proxy** (el principal
+son los campos clásicos; los adicionales van en las filas dinámicas
+de la sección Proxy). Cuando el proveedor activo recicle
+**N IPs repetidas consecutivas** (campo `provider_switch_after`,
+0 = nunca brincar), el runner brinca al siguiente (round-robin: del
+último vuelve al primero) y **reconstruye la sesión con SU proxy en
+caliente**. Una vista válida resetea la cuenta; el cap de intentos
+del job es la red de seguridad si TODOS los pools están quemados.
+Cada proveedor valida solo en el `launch` (proxy vacío, `{country}`
+sin países → error claro antes de arrancar). El cambio queda como
+evento `provider_switch` en el log en vivo.
 
 ### ⏰ Programador (scheduler)
 

@@ -110,6 +110,9 @@ def config_stats_json(config_id: int):
             for host, byte_count in stats_mod.traffic_by_host(config_id)],
         "traffic_total": stats_mod.traffic_total(config_id),
         "velocity": stats_mod.velocity(config_id),
+        "views_per_gb": stats_mod.views_per_gb(
+            stats_mod.traffic_total(config_id),
+            sum(stats_mod.views_by_country(config_id).values())),
         "running": current_app.runner.live_job(config_id) is not None,
     })
 

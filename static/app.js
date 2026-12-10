@@ -59,6 +59,68 @@ function initConfigForm() {
 }
 
 // ---------------------------------------------------------------------
+// form de config: filas de proveedores (failover multi-proxy)
+// ---------------------------------------------------------------------
+function initProviderRows() {
+  const rows = document.getElementById("providerRows");
+  const hidden = document.getElementById("providersJson");
+  const addBtn = document.getElementById("providerAdd");
+  if (!rows || !hidden || !addBtn) return;
+
+  const serialize = () => {
+    const items = [];
+    rows.querySelectorAll(".provider-row").forEach((row) => {
+      const template = row.querySelector(".p-template").value.trim();
+      if (!template) return; // fila vacía: no se guarda
+      items.push({
+        template: template,
+        user: row.querySelector(".p-user").value.trim(),
+        pass: row.querySelector(".p-pass").value.trim(),
+        host: row.querySelector(".p-host").value.trim(),
+      });
+    });
+    hidden.value = JSON.stringify(items);
+  };
+
+  const addRow = (data) => {
+    data = data || {};
+    const row = document.createElement("div");
+    row.className = "provider-row";
+    const mk = (cls, ph, val) => {
+      const inp = document.createElement("input");
+      inp.className = cls;
+      inp.placeholder = ph;
+      inp.value = val || "";
+      if (cls === ".p-template" || cls === ".p-host") {
+        inp.classList.add("mono");
+      }
+      inp.addEventListener("input", serialize);
+      return inp;
+    };
+    const template = mk(".p-template", "http://{user}-country-{country}:{pass}@{host}", data.template);
+    const user = mk(".p-user", "user", data.user);
+    const pass = mk(".p-pass", "pass", data.pass);
+    const host = mk(".p-host", "gw.proveedor.com:7000", data.host);
+    const remove = document.createElement("input");
+    remove.type = "button";
+    remove.className = "btn small ghost provider-remove";
+    remove.value = "−";
+    remove.addEventListener("click", () => { row.remove(); serialize(); });
+    row.append(template, user, pass, host, remove);
+    rows.appendChild(row);
+  };
+
+  // pinta los proveedores ya guardados (values via .value, sin innerHTML)
+  let saved = [];
+  try { saved = JSON.parse(hidden.value || "[]"); } catch (e) { saved = []; }
+  if (Array.isArray(saved)) saved.forEach((p) => addRow(p));
+
+  addBtn.addEventListener("click", () => addRow({}));
+  document.querySelector("form.config")
+    .addEventListener("submit", serialize);
+}
+
+// ---------------------------------------------------------------------
 // job: polling incremental
 // ---------------------------------------------------------------------
 function initJobPolling() {
@@ -171,6 +233,12 @@ function initStatsPolling(configId) {
         if (el) el.textContent = val;
       };
       set("stTraffic", (data.traffic_total / 1048576.0).toFixed(2) + " MB");
+      const perGb = document.getElementById("stPerGb");
+      if (perGb) {
+        perGb.textContent = data.views_per_gb
+          ? "≈ " + Math.round(data.views_per_gb) + " vistas"
+          : "—";
+      }
       set("stVelNow", data.velocity.now_1m);
       set("stVelAvg", data.velocity.avg_min);
       set("stVelProj", data.velocity.proj_hour + "/h · " +

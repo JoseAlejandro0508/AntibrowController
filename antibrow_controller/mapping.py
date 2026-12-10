@@ -131,6 +131,28 @@ def behaviour(row: Any) -> Dict[str, Any]:
     urls = [u for u in json.loads(row["urls"]) if is_http_url(u)]
     if not urls:
         raise ValueError("config sin URLs validas")
+
+    # proveedores: JSON de extras + el clasico como item 0 (compat:
+    # configs creadas antes del multi-proveedor siguen igual)
+    providers = [
+        {
+            "proxy": resolve_proxy(
+                row["proxy_template"], row["proxy_user"],
+                row["proxy_pass"], row["proxy_host"]),
+            "label": row["proxy_host"] or "proveedor-1",
+        }
+    ]
+    for extra in json.loads(row["proxy_providers"] or "[]"):
+        proxy = resolve_proxy(
+            extra.get("template", ""), extra.get("user", ""),
+            extra.get("pass", ""), extra.get("host", ""))
+        if proxy:
+            providers.append({
+                "proxy": proxy,
+                "label": extra.get("host", "") or
+                    "proveedor-{0}".format(len(providers) + 1),
+            })
+
     return {
         "urls": urls,
         "views": int(row["views"]),
@@ -149,6 +171,9 @@ def behaviour(row: Any) -> Dict[str, Any]:
         # solo first-party (guard del nucleo)
         "sfp_enabled": bool(row["sfp_enabled"]),
         "sfp_domains": json.loads(row["sfp_domains"] or "[]"),
+        # multi-proveedor con failover por IPs repetidas
+        "providers": providers,
+        "provider_switch_after": int(row["provider_switch_after"] or 0),
         "inject_fbclid": bool(row["inject_fbclid"]),
         "scroll_target": (row["scroll_target"] or "").strip(),
         "scripts_pre": json.loads(row["scripts_pre"] or "[]"),

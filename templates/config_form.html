@@ -96,6 +96,17 @@
       <div id="countryRows"></div>
       <input type="hidden" name="country_weights" id="countryWeights" value="{{ val('country_weights') }}">
     </div>
+    <div class="full">
+      <label>Proveedores adicionales — failover (fila 1 = el de arriba)</label>
+      <div id="providerRows"></div>
+      <div style="margin:8px 0 4px;">
+        <input type="button" class="btn small ghost" id="providerAdd" value="+ Agregar proveedor">
+      </div>
+      <input type="hidden" name="providers_json" id="providersJson" value='{{ d["providers_extra"] | tojson }}'>
+      <label for="provider_switch_after">Brincar de proveedor tras N IPs repetidas consecutivas</label>
+      <input type="number" name="provider_switch_after" id="provider_switch_after" value="{{ val('provider_switch_after') }}" min="0">
+      <p class="hint">0 = nunca brincar (un solo proveedor). Con 2+ proveedores: cuando el activo recicle N IPs seguidas (ventana anti-repetida), el runner brinca al siguiente y reconstruye la sesión con SU proxy. Una vista válida resetea la cuenta.</p>
+    </div>
   </fieldset>
 
   <fieldset>
@@ -207,4 +218,4 @@
   {% for s in scripts %}<option value="{{ s }}"></option>{% endfor %}
 </datalist>
 {% endblock %}
-{% block scripts %}<script>initConfigForm();</script>{% endblock %}
+{% block scripts %}<script>initConfigForm(); initProviderRows();</script>{% endblock %}

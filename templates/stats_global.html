@@ -16,6 +16,7 @@
 <section class="readout">
   <div class="cell"><span class="lbl">Vistas totales</span><span class="val">{{ countries.values() | sum }}</span></div>
   <div class="cell"><span class="lbl">Tráfico total bajo proxy</span><span class="val" style="font-size:20px;">{{ bytes_fmt(total) }}</span></div>
+  <div class="cell"><span class="lbl">Rendimiento 1 GB</span><span class="val ok" style="font-size:20px;">{% set per_gb = (countries.values() | sum) / (total / 1073741824.0) if total and countries %}{{ ('≈ %.0f vistas' % per_gb) if per_gb else '—' }}</span></div>
   <div class="cell"><span class="lbl">Hosts distintos</span><span class="val">{{ hosts | length }}</span></div>
 </section>
 

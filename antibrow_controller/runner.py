@@ -86,6 +86,10 @@ class _JobHandle:
         self.checker_failures = 0
         self.checker_max_failures = 5
         self.fatal: Optional[str] = None  # motivo del kill (job -> failed)
+        # multi-proveedor: indice activo + repeats CONSECUTIVAS por IP
+        self.provider_index = 0
+        self.provider_repeats = 0
+        self.base_kwargs: Dict[str, Any] = {}
 
     def ticket(self) -> bool:
         """True si este worker puede intentar una vista mas."""
@@ -247,13 +251,24 @@ class JobRunner:
         global_settings = settings.get_all()
         params = mapping.behaviour(config_row)  # valida URLs
         kwargs = mapping.core_kwargs(config_row)
-        proxy = kwargs.get("proxy") or ""
+
+        # multi-proveedor: cada uno debe validar por si solo (proxy no
+        # vacio; {country} exige paises) — el brinco en caliente no
+        # puede descubrir un proveedor roto en medio del job
+        for provider in params["providers"]:
+            if not provider["proxy"]:
+                raise RuntimeError(
+                    "proveedor '{0}' sin proxy: completá su plantilla".format(
+                        provider["label"]))
+            if "{country}" in provider["proxy"] and not params["countries"]:
+                raise RuntimeError(
+                    "proveedor '{0}' usa {country} pero la config no tiene "
+                    "paises con pesos — agregalos en la seccion Proxy".format(
+                        provider["label"]))
+        proxy = params["providers"][0]["proxy"]
+        kwargs["proxy"] = proxy
         if not proxy:
             raise RuntimeError("config sin proxy: define la plantilla")
-        if "{country}" in proxy and not params["countries"]:
-            raise RuntimeError(
-                "la plantilla usa {country} pero la config no tiene paises "
-                "con pesos — agregalos en la seccion Proxy")
 
         threads_n = max(1, int(config_row["threads"]))
         threads_n = min(threads_n, int(global_settings["max_threads"]))
@@ -266,6 +281,7 @@ class JobRunner:
         handle.picker = rotors.HumanUrlPicker(params["urls"])
         handle.checker_max_failures = max(
             1, int(global_settings["checker_max_failures"]))
+        handle.base_kwargs = dict(kwargs)
 
         # ip check por job: un checker reutiliza la rotacion de proxys.
         # FAIL-CLOSED: con el check activo la vista OBLIGATORIAMENTE
@@ -375,6 +391,38 @@ class JobRunner:
                 "status IN ('running', 'stopping')", (handle.job_id,))
         return True
 
+    def _register_provider_repeat(self, handle: _JobHandle) -> bool:
+        """Una IP repetida mas del proveedor ACTIVO. True = hubo switch.
+
+        Consecutivas: una vista valida resetea (ver mark_valid en
+        _one_view). Llegar al umbral brinca al siguiente proveedor
+        (round-robin) y reconstruye la instancia del nucleo con SU
+        proxy — el pool actual esta reciclando IPs de la ventana.
+        """
+        switch_after = int(handle.behaviour.get("provider_switch_after") or 0)
+        providers = handle.behaviour.get("providers") or []
+        if switch_after <= 0 or len(providers) < 2:
+            return False  # failover desactivado (o un solo proveedor)
+        with handle.lock:
+            handle.provider_repeats += 1
+            if handle.provider_repeats < switch_after:
+                return False
+            handle.provider_repeats = 0
+            handle.provider_index = (handle.provider_index + 1) % len(providers)
+            index = handle.provider_index
+        provider = providers[index]
+        from antibrow_mobile import MobileAntiBrow  # mismo lazy import
+        kwargs = dict(handle.base_kwargs)
+        kwargs["proxy"] = provider["proxy"]
+        handle.mobile = MobileAntiBrow(**kwargs)
+        log_event(
+            handle.job_id, level="warn", kind="provider_switch",
+            detail="proveedor brincado tras {0} IPs repetidas: ahora {1}"
+                   " (proveedor {2}/{3})".format(
+                       switch_after, provider["label"], index + 1,
+                       len(providers)))
+        return True
+
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:
         with handle.lock:
             alive = sum(1 for t in handle.threads if t.is_alive() and t is not threading.current_thread())
@@ -441,6 +489,7 @@ class JobRunner:
             if ip and not self._ip_is_fresh(handle, ip, cfg["domains"],
                                             cfg["ip_reuse_days"]):
                 handle.mark_skip()
+                self._register_provider_repeat(handle)
                 log_event(handle.job_id, worker, level="skip", kind="ip_skip",
                           ip=ip, country=country or "",
                           detail="ip ya usada en {0} dias — vista descartada".format(
@@ -562,6 +611,8 @@ class JobRunner:
                      country or "?", identity.get("ua") or "",
                      profile, identity.get("environment", "")))
             handle.mark_valid()
+            with handle.lock:
+                handle.provider_repeats = 0  # vista valida: el pool da IPs frescas
             log_event(handle.job_id, worker, kind="view_ok", ip=ip or "",
                       country=country or "", url=url,
                       detail="vista {0}/{1} registrada".format(

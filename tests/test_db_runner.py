@@ -94,6 +94,97 @@ def test_cleanup_interrupted_cierra_jobs_huerfanos(tmp_db):
 
 
 # ----------------------------------------------------------------------
+# multi-proveedor: failover por IPs repetidas consecutivas
+# ----------------------------------------------------------------------
+def _failover_handle(job_id, switch_after, providers):
+    handle = _JobHandle(job_id=job_id, config_id=1, views=100)
+    handle.behaviour = {
+        "providers": providers,
+        "provider_switch_after": switch_after,
+        "keep_profiles": True,
+    }
+    return handle
+
+
+def test_provider_failover_brinca_al_siguiente(tmp_db, monkeypatch):
+    with tmp_db.db() as conn:
+        job_id = _seed(conn)
+    providers = [
+        {"proxy": "http://a@1:1", "label": "prov-a"},
+        {"proxy": "http://b@2:2", "label": "prov-b"},
+    ]
+    handle = _failover_handle(job_id, 2, providers)
+    runner = JobRunner()
+
+    # el switch reconstruye la instancia del nucleo -> lo stubbeamos
+    rebuilt = []
+    monkeypatch.setattr(
+        "antibrow_mobile.MobileAntiBrow",
+        lambda **kw: rebuilt.append(kw.get("proxy")))
+    from antibrow_controller import runner as runner_mod
+    monkeypatch.setattr(
+        runner_mod, "log_event",
+        lambda *a, **k: None)
+
+    # repeat 1: aun no
+    assert runner._register_provider_repeat(handle) is False
+    assert handle.provider_index == 0
+    # repeat 2 (umbral): brinca a prov-b y reconstruye con SU proxy
+    assert runner._register_provider_repeat(handle) is True
+    assert handle.provider_index == 1
+    assert handle.provider_repeats == 0  # reset al brincar
+    assert rebuilt == ["http://b@2:2"]
+
+
+def test_provider_failover_vista_valida_resetea_y_round_robin(tmp_db, monkeypatch):
+    with tmp_db.db() as conn:
+        job_id = _seed(conn)
+    providers = [
+        {"proxy": "http://a@1:1", "label": "prov-a"},
+        {"proxy": "http://b@2:2", "label": "prov-b"},
+    ]
+    handle = _failover_handle(job_id, 2, providers)
+    runner = JobRunner()
+    from antibrow_controller import runner as runner_mod
+    monkeypatch.setattr(runner_mod, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "antibrow_mobile.MobileAntiBrow", lambda **kw: None)
+
+    # una repeat, luego vista VALIDA resetea (consecutivas, no acumuladas)
+    assert runner._register_provider_repeat(handle) is False  # repeats=1
+    handle.provider_repeats = 0  # el mark_valid del runner hizo esto
+    assert runner._register_provider_repeat(handle) is False  # repeats=1
+    assert runner._register_provider_repeat(handle) is True   # umbral -> brinca
+    assert handle.provider_index == 1
+
+    # round robin: del ultimo vuelve al primero
+    assert handle.provider_repeats == 0  # el switch reseteo
+    assert runner._register_provider_repeat(handle) is False
+    assert runner._register_provider_repeat(handle) is True
+    assert handle.provider_index == 0
+
+
+def test_provider_failover_desactivado_sin_umbral_o_un_solo_prov(tmp_db):
+    with tmp_db.db() as conn:
+        job_id = _seed(conn)
+    runner = JobRunner()
+
+    # umbral 0: nunca brinca
+    handle = _failover_handle(
+        job_id, 0, [{"proxy": "http://a@1:1", "label": "a"},
+                    {"proxy": "http://b@2:2", "label": "b"}])
+    for _ in range(10):
+        assert runner._register_provider_repeat(handle) is False
+    assert handle.provider_index == 0
+
+    # un solo proveedor: nada a donde brincar
+    handle = _failover_handle(
+        job_id, 5, [{"proxy": "http://a@1:1", "label": "a"}])
+    for _ in range(10):
+        assert runner._register_provider_repeat(handle) is False
+
+
+# ----------------------------------------------------------------------
 # fail-closed del checker: caidas consecutivas paran TODO el flujo
 # ----------------------------------------------------------------------
 def test_checker_failures_consecutivas_matan_el_job(tmp_db):

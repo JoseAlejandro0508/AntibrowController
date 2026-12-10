@@ -44,6 +44,11 @@ def make_row(**overrides) -> dict:
         "scheduled_at": "",
         "sfp_enabled": 0,
         "sfp_domains": json.dumps(["redirect-destino.com"]),
+        "proxy_providers": json.dumps([
+            {"template": "http://{user}-country-{country}:{pass}@{host}",
+             "user": "u2", "pass": "p2", "host": "gw.otro.com:8000"},
+        ]),
+        "provider_switch_after": 3,
         "inject_fbclid": 1,
         "scroll_target": "#countdown",
         "scripts_pre": json.dumps([]),
@@ -110,6 +115,32 @@ def test_behaviour_requiere_urls_validas():
     assert params["ip_check_enabled"] is True
     assert params["ip_check_max_score"] == 30
     assert params["sfp_domains"] == ["redirect-destino.com"]
+
+
+# ----------------------------------------------------------------------
+# multi-proveedor: array resuelto (clasico = item 0) + failover
+# ----------------------------------------------------------------------
+def test_behaviour_providers_clasico_mas_extras():
+    params = behaviour(make_row())
+    # item 0 = el clasico (proxy de las columnas de siempre)
+    assert params["providers"][0]["proxy"] == (
+        "http://u1-country-{country}-session-{session}:p1"
+        "@gate.proveedor.com:7000")
+    assert params["providers"][0]["label"] == "gate.proveedor.com:7000"
+    # item 1 = el extra del JSON, con SUS credenciales resueltas
+    assert params["providers"][1]["proxy"] == (
+        "http://u2-country-{country}:p2@gw.otro.com:8000")
+    assert params["providers"][1]["label"] == "gw.otro.com:8000"
+    assert params["provider_switch_after"] == 3
+
+
+def test_behaviour_providers_compat_sin_json():
+    """Configs creadas antes del multi-proveedor: array de UNO."""
+    params = behaviour(make_row(proxy_providers="[]",
+                                provider_switch_after=0))
+    assert len(params["providers"]) == 1
+    assert params["providers"][0]["proxy"].startswith("http://u1-")
+    assert params["provider_switch_after"] == 0
 
 
 # ----------------------------------------------------------------------

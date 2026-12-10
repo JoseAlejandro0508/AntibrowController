@@ -17,6 +17,7 @@
 <section class="readout">
   <div class="cell"><span class="lbl">Vistas totales</span><span class="val" id="stTotalViews">{{ countries.values() | sum }}</span></div>
   <div class="cell"><span class="lbl">Tráfico bajo proxy</span><span class="val" style="font-size:20px;" id="stTraffic">{{ bytes_fmt(total) }}</span></div>
+  <div class="cell"><span class="lbl">Rendimiento 1 GB</span><span class="val ok" style="font-size:20px;" id="stPerGb">{{ ('≈ %.0f vistas' % per_gb) if per_gb else '—' }}</span></div>
   <div class="cell"><span class="lbl">Vistas/min ahora</span><span class="val" id="stVelNow">{{ velocity['now_1m'] }}</span></div>
   <div class="cell"><span class="lbl">Promedio v/min</span><span class="val" id="stVelAvg">{{ velocity['avg_min'] }}</span></div>
   <div class="cell"><span class="lbl">Proyección</span><span class="val dim" id="stVelProj">{{ velocity['proj_hour'] }}/h · {{ velocity['proj_day'] }}/día</span></div>

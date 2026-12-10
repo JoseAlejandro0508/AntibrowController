@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from antibrow_controller.settings import get_all, set_many
 from antibrow_controller.stats import (
     format_bytes,
@@ -48,6 +50,20 @@ def test_format_bytes():
     assert format_bytes(53_200) == "51.95 KB"   # 53200/1024 exacto
     assert format_bytes(5 * 1048576) == "5.00 MB"
     assert format_bytes(2_100_000_000_000) == "1.91 TB"
+
+
+def test_views_per_gb_rendimiento_del_proxy():
+    from antibrow_controller.stats import views_per_gb
+
+    # sin trafico o sin vistas: no hay promedio
+    assert views_per_gb(0, 50) is None
+    assert views_per_gb(500_000, 0) is None
+
+    # 100 MB consumidos para 50 vistas validas -> 50 * (1GB/100MB) = 512
+    gb = 1024 ** 3
+    assert views_per_gb(100 * 1048576, 50) == pytest.approx(512.0)
+    # 1 GB exacto con 40 vistas -> 40 vistas por GB
+    assert views_per_gb(gb, 40) == pytest.approx(40.0)
 
 
 def test_pie_svg_sano_con_datos_y_sin_datos():

@@ -74,6 +74,10 @@ def config_from_form() -> Dict[str, Any]:
     if referer_mode not in ("auto", "custom", "none"):
         referer_mode = "auto"
 
+    providers_json = _providers_from_form()
+    if providers_json is None:
+        return {}  # el error ya se flasheó
+
     columns = {
         "name": request.form.get("name", "").strip() or "sin-nombre",
         "urls": json.dumps(urls),
@@ -88,6 +92,9 @@ def config_from_form() -> Dict[str, Any]:
         "proxy_host": request.form.get("proxy_host", "").strip(),
         "countries": json.dumps(parse_countries(
             request.form.get("countries", ""), request.form.get("country_weights", ""))),
+        "proxy_providers": providers_json,
+        "provider_switch_after": int(_number(
+            "provider_switch_after", 0, lo=0, hi=10 ** 6, integer=True)),
         "env_probabilities": json.dumps(
             {"facebook_app": env_fb, "chrome_facebook": env_chrome}),
         "referer_mode": referer_mode,
@@ -137,6 +144,37 @@ def _number(key: str, default: float, lo: float = 0, hi: float = 10 ** 9,
     return int(value) if integer else value
 
 
+def _providers_from_form() -> str | None:
+    """providers_json -> JSON canónico de proveedores extra.
+
+    None = invalido (ya se flasheó el error — el save se frena). La
+    fila 1 son los campos clásicos, NO va acá.
+    """
+    raw = (request.form.get("providers_json", "") or "").strip()
+    if not raw:
+        return "[]"
+    try:
+        items = json.loads(raw)
+    except ValueError:
+        flash("Proveedores adicionales: JSON invalido.")
+        return None
+    if not isinstance(items, list):
+        flash("Proveedores adicionales: se espera una lista.")
+        return None
+    clean = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("template", "")).strip():
+            flash("Cada proveedor adicional necesita su plantilla.")
+            return None
+        clean.append({
+            "template": str(item.get("template", "")).strip(),
+            "user": str(item.get("user", "")).strip(),
+            "pass": str(item.get("pass", "")).strip(),
+            "host": str(item.get("host", "")).strip(),
+        })
+    return json.dumps(clean)
+
+
 def available_scripts() -> list:
     return sorted(p.stem for p in script_path(".").parent.glob("*.js"))
 
@@ -178,6 +216,8 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
         "proxy_host": text("proxy_host", ""),
         "countries": ", ".join(countries.keys()),
         "country_weights": weights,
+        "providers_extra": json.loads(text("proxy_providers", "[]") or "[]"),
+        "provider_switch_after": num("provider_switch_after", 0),
         "env_facebook_app": env.get("facebook_app", 85),
         "env_chrome_facebook": env.get("chrome_facebook", 15),
         "referer_mode": text("referer_mode", "auto"),
@@ -397,12 +437,15 @@ def stats_global():
 @login_required
 def config_stats(config_id: int):
     row = get_config(config_id, g.user["id"])
+    countries = stats_mod.views_by_country(config_id)
+    total = stats_mod.traffic_total(config_id)
     return render_template(
         "stats_config.html", config=row,
-        countries=stats_mod.views_by_country(config_id),
+        countries=countries,
         hosts=stats_mod.traffic_by_host(config_id),
-        total=stats_mod.traffic_total(config_id),
+        total=total,
         velocity=stats_mod.velocity(config_id),
+        per_gb=stats_mod.views_per_gb(total, sum(countries.values())),
         live=current_app.runner.live_job(config_id))
 
 

@@ -172,10 +172,24 @@ def traffic_total(config_id: Optional[int] = None) -> int:
     return int(row["b"])
 
 
+GB = 1024 ** 3
+
+
+def views_per_gb(traffic_bytes: float, views: float) -> Optional[float]:
+    """Rendimiento del proxy: cuantas vistas VALIDAS da 1 GB.
+
+    Ninguna de las dos cifras puede ser cero: sin trafico o sin vistas
+    no hay promedio que valga (devuelve None y la UI muestra em-dash).
+    """
+    traffic = float(traffic_bytes or 0)
+    valid = float(views or 0)
+    if traffic <= 0 or valid <= 0:
+        return None
+    return valid / (traffic / GB)
+
+
 def velocity(config_id: int) -> Dict[str, float]:
     """Velocidad de vistas: ventana reciente + promedio historico.
-
-    * now_1m: vistas en el ultimo minuto (ventana "ahora")
     * avg_min: promedio historico por minuto desde la primera vista
     * proj_hour / proj_day: proyecciones desde el promedio historico
     """
@@ -208,4 +222,5 @@ def velocity(config_id: int) -> Dict[str, float]:
 __all__ = [
     "summarize_proxy_traffic", "format_bytes", "pie_svg",
     "views_by_country", "traffic_by_host", "traffic_total", "velocity",
+    "views_per_gb",
 ]
