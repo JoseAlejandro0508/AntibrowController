@@ -40,6 +40,13 @@ MIGRATIONS = [
     # v0.5 — multi-proveedor
     ("config", "proxy_providers", "TEXT NOT NULL DEFAULT '[]'"),
     ("config", "provider_switch_after", "INTEGER NOT NULL DEFAULT 0"),
+    # v0.6 — pre-check: payload completo del checker en ip_cache
+    # (Ley de no perdida: ALTER, nunca borrar)
+    ("ip_cache", "data", "TEXT NOT NULL DEFAULT ''"),
+    # v0.7 — banco de sesiones
+    ("config", "pool_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    ("config", "pool_threads", "INTEGER NOT NULL DEFAULT 2"),
+    ("config", "pool_consume", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

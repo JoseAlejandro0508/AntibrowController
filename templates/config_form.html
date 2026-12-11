@@ -165,17 +165,31 @@
       <div class="checkline">{{ check('ip_check_enabled', d['ip_check_enabled']) }}<label for="ip_check_enabled">Activar IP check — OBLIGATORIO: sin score no hay vista</label></div>
       <label for="ip_check_max_score">Score máximo aceptado (0–100; 100 = máximo riesgo)</label>
       <input type="number" step="any" name="ip_check_max_score" id="ip_check_max_score" value="{{ val('ip_check_max_score') }}" min="0" max="100">
-      <p class="hint">Score ≤ umbral → sigue. Score &gt; umbral → sesión cerrada, IP a la base de riesgo. El checker sale por los <a href="{{ url_for('web.settings_page') }}">proxys globales</a>; N caídas seguidas frenan todo (fail-closed).</p>
+      <p class="hint">Score ≤ umbral → sigue. Score &gt; umbral → descarte inmediato (sin timers). El checker sale por los <a href="{{ url_for('web.settings_page') }}">proxys globales</a>; N caídas seguidas frenan todo (fail-closed).</p>
     </div>
     <div>
-      <label for="scheduled_at">⏰ Programar disparo (hora local)</label>
+      <label>⏰ Programar disparo (hora local)</label>
       <input type="datetime-local" name="scheduled_at" id="scheduled_at" value="{{ val('scheduled_at') }}">
       <p class="hint">one-shot: a esa hora el runner dispara este perfil y se limpia el programa.</p>
     </div>
   </fieldset>
 
   <fieldset>
-    <legend><span class="n">07</span>SCRIPTS Y COMPORTAMIENTO</legend>
+    <legend><span class="n">07</span>BANCO DE SESIONES — POOL DE CHECKERS</legend>
+    <div>
+      <div class="checkline">{{ check('pool_enabled', d['pool_enabled']) }}<label for="pool_enabled">Pool de checkers — llena el banco en paralelo</label></div>
+      <label for="pool_threads">Hilos de chequeo en paralelo</label>
+      <input type="number" name="pool_threads" id="pool_threads" value="{{ val('pool_threads') }}" min="1" max="16">
+      <p class="hint">Cada hilo: país con las probabilidades del perfil → probe → score → sesión pre-aprobada a la cola. Requiere IP check activo y proxy con {session}. Sin IPs repetidas dentro de la ventana; si el cheque falla, NADA se almacena.</p>
+    </div>
+    <div>
+      <div class="checkline">{{ check('pool_consume', d['pool_consume']) }}<label for="pool_consume">Workers consumen del banco (FIFO)</label></div>
+      <p class="hint">La sesión más vieja del país sorteado primero (aprovechá antes de que venza la ventana del proveedor — configurable en Ajustes). Banco vacío → pre-check propio como fallback. La verificación post-launch siempre corre: la garantía fina.</p>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend><span class="n">08</span>SCRIPTS Y COMPORTAMIENTO</legend>
     <div>
       <label for="scripts_pre">Scripts PRE (nombre de archivo .js en scripts/)</label>
       <input class="mono" name="scripts_pre" id="scripts_pre" value="{{ val('scripts_pre') }}" list="scriptsList">
@@ -193,7 +207,7 @@
   </fieldset>
 
   <fieldset>
-    <legend><span class="n">08</span>CLICKS</legend>
+    <legend><span class="n">09</span>CLICKS</legend>
     <div>
       <label for="click_targets">Click targets (selectores CSV, en orden)</label>
       <input class="mono" name="click_targets" id="click_targets" value="{{ val('click_targets') }}" placeholder="a.read-more, #next-page">

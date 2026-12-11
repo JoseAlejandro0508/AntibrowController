@@ -18,16 +18,17 @@ Diferencias contra el ejemplo (deliberadas, no capricho):
 
 from __future__ import annotations
 
-import json
 import random
 import shutil
 import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import ipcheck, mapping, rotors, settings
+from . import session_pool
 from .db import db
 from .stats import format_bytes, summarize_proxy_traffic
 
@@ -46,21 +47,6 @@ def _sleep(seconds: float, stop: threading.Event, chunk: float = 0.5) -> None:
         if remaining <= 0:
             return
         stop.wait(min(chunk, remaining))
-
-
-def _extract_ip(payload: str) -> Optional[str]:
-    """IP desde el body del ip_endpoint (ipify y derivados decodo)."""
-    try:
-        data = json.loads(payload)
-    except (ValueError, TypeError):
-        return None
-    if isinstance(data, dict):
-        if isinstance(data.get("ip"), str):
-            return data["ip"]
-        proxy = data.get("proxy")
-        if isinstance(proxy, dict) and isinstance(proxy.get("ip"), str):
-            return proxy["ip"]
-    return None
 
 
 class _JobHandle:
@@ -90,6 +76,8 @@ class _JobHandle:
         self.provider_index = 0
         self.provider_repeats = 0
         self.base_kwargs: Dict[str, Any] = {}
+        # banco: ventanas por proveedor (minutos), seteado en launch
+        self.provider_ttls: Dict[str, int] = {}
 
     def ticket(self) -> bool:
         """True si este worker puede intentar una vista mas."""
@@ -302,6 +290,22 @@ class JobRunner:
             kwargs["on_request"] = mapping.make_solo_first_party(
                 sorted(parties))
 
+        # banco de sesiones: el pool de checkers llena en paralelo y
+        # (opcional) los workers consumen FIFO. Requiere ip check (el
+        # banco sin gate no tiene sentido) y proxy sticky (sin {session}
+        # el probe no garantiza la IP del navegador).
+        if params["pool_enabled"]:
+            if not params["ip_check_enabled"]:
+                raise RuntimeError(
+                    "pool de checker activo pero ip check desactivado: el "
+                    "banco es de sesiones PRE-APROBADAS — activa el ip check")
+            sticky_any = any("{session}" in p["proxy"]
+                             for p in params["providers"])
+            if not sticky_any:
+                raise RuntimeError(
+                    "pool de checker activo pero ningun proveedor usa "
+                    "{session}: sin sticky no hay pinneo que bancar")
+
         with db() as conn:
             cursor = conn.execute(
                 "INSERT INTO job (config_id, author_id) VALUES (?, ?)",
@@ -324,6 +328,20 @@ class JobRunner:
                 daemon=True, name="job{0}-w{1}".format(handle.job_id, i + 1))
             handle.threads.append(t)
             t.start()
+
+        # pool de checkers: hilos que SOLO llenan el banco en paralelo
+        # (la ruleta de paises del perfil gobierna el llenado — el banco
+        # respira como el perfil, coherencia pedida por el usuario)
+        if params["pool_enabled"]:
+            handle.provider_ttls = session_pool.provider_ttls_from_settings()
+            for i in range(max(1, params["pool_threads"])):
+                t = threading.Thread(
+                    target=self._pool_filler,
+                    args=(handle, "p{0}".format(i + 1)),
+                    daemon=True,
+                    name="job{0}-p{1}".format(handle.job_id, i + 1))
+                handle.threads.append(t)
+                t.start()
 
         with self._lock:
             self._jobs[handle.job_id] = handle
@@ -355,8 +373,9 @@ class JobRunner:
         while handle.ticket():
             if handle.stop.is_set():
                 break
+            outcome = "ok"
             try:
-                self._one_view(handle, worker, rng)
+                outcome = self._one_view(handle, worker, rng)
             except Exception as exc:  # noqa: BLE001 — un worker no muere por una vista
                 count = handle.mark_error()
                 log_event(handle.job_id, worker, level="error", kind="error",
@@ -364,9 +383,12 @@ class JobRunner:
                 if count >= handle.max_errors:
                     handle.stop.set()
                     break
-            # pausa anti-detect entre vistas, interrumpible
-            _sleep(handle.behaviour["pause"] * (0.5 + rng.random()),
-                   handle.stop)
+            # pausa anti-detect SOLO tras vistas completas: los skips
+            # (riesgo, repetida, checker) reintentan INMEDIATO — pedido
+            # explicito: minimizar el tiempo hasta la IP aceptada
+            if outcome == "ok":
+                _sleep(handle.behaviour["pause"] * (0.5 + rng.random()),
+                       handle.stop)
         self._worker_exit(handle, worker)
 
     def _register_checker_failure(self, handle: _JobHandle) -> bool:
@@ -423,6 +445,84 @@ class JobRunner:
                        len(providers)))
         return True
 
+    # ------------------------------------------------------------------
+    # pool de checkers: llenar el banco (sesiones pre-aprobadas)
+    # ------------------------------------------------------------------
+    def _pool_filler(self, handle: _JobHandle, name: str) -> None:
+        """Hilo llenador: sesion -> probe -> gate -> banco."""
+        rng = random.Random()
+        fills = 0
+        while not handle.stop.is_set():
+            try:
+                self._fill_one(handle, name, rng)
+                fills += 1
+                if fills % 10 == 0:
+                    # purga periodica: vencidas -> expired (nunca se
+                    # borran — la sesion muere, el conocimiento queda)
+                    expired = session_pool.purge_expired(handle.provider_ttls)
+                    if expired:
+                        log_event(handle.job_id, name, kind="pool_purge",
+                                  detail="{0} sesiones vencidas (ventana del"
+                                         " proveedor)".format(expired))
+            except Exception as exc:  # noqa: BLE001
+                log_event(handle.job_id, name, level="error",
+                          kind="pool_error",
+                          detail="{0}: {1}".format(type(exc).__name__, exc))
+            # gap corto e interrumpible entre llenados (el probe ya da
+            # ~2-8s de ritmo natural)
+            _sleep(1.0, handle.stop)
+        log_event(handle.job_id, name, kind="pool_exit",
+                  detail="llenador terminado")
+
+    def _fill_one(self, handle: _JobHandle, name: str,
+                  rng: random.Random) -> None:
+        """Un llenado: ruleta de paises del perfil + proveedor activo.
+
+        Reglas del usuario:
+        * sin IPs repetidas: la IP no debe estar en el banco NI haber
+          generado vista dentro de la ventana (ip_reuse_days);
+        * INTEGRIDAD: si el cheque falla, NADA se almacena — el banco
+          contiene solo informacion real y verificada, siempre;
+        * riesgo: no va al banco (queda en ip_cache como conocimiento).
+        """
+        cfg = handle.behaviour
+        countries = cfg["countries"]
+        country = rotors.roll_weighted(countries, rng) if countries else None
+        provider = cfg["providers"][handle.provider_index]
+        proxy_url = provider["proxy"]
+        if "{session}" not in proxy_url:
+            return  # sin sticky no hay banco (validado en launch)
+        sid = uuid.uuid4().hex[:12]
+        probe_url = mapping.resolve_session_proxy(proxy_url, country, sid)
+        ip = ipcheck.probe_exit_ip(probe_url, cfg["ip_endpoint"])
+        if not ip:
+            return  # proxy/probe caido: nada que llenar (sin spam de log)
+
+        # anti-repetida al llenar: banco + view_log dentro de la ventana
+        if session_pool.ip_is_recent_anywhere(ip, cfg["ip_reuse_days"]):
+            log_event(handle.job_id, name, level="skip", kind="pool_repeat",
+                      ip=ip, country=country or "",
+                      detail="ip repetida en {0} dias — sesion NO "
+                             "almacenada".format(cfg["ip_reuse_days"]))
+            return
+
+        result = ipcheck.evaluate(ip, cfg["ip_check_max_score"],
+                                  handle.ip_lookup)
+        if result["verdict"] == "risk":
+            return  # conocimiento en ip_cache; al banco no entra
+        if result["verdict"] == "unknown":
+            # LEY: cheque fallado -> NADA se almacena (ni sesion ni
+            # score basura): el banco dice solo la verdad
+            return
+        # score ok -> sesion pre-aprobada a la cola
+        session_pool.put_session(handle.config_id, provider["label"],
+                                 country or "", sid, ip, result["score"])
+        handle.checker_failures = 0
+        log_event(handle.job_id, name, kind="pool_fill", ip=ip,
+                  country=country or "",
+                  detail="sesion encolada (score {0}, sid {1}…)".format(
+                      result["score"], sid[:6]))
+
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:
         with handle.lock:
             alive = sum(1 for t in handle.threads if t.is_alive() and t is not threading.current_thread())
@@ -451,100 +551,253 @@ class JobRunner:
             self._jobs.pop(handle.job_id, None)
 
     # ------------------------------------------------------------------
-    # UNA vista: sesion nueva -> IP -> pagina -> comportamiento -> cierre
+    # UNA vista: pre-check -> sesion -> verificacion -> flujo
     # ------------------------------------------------------------------
+    def _gate_risk_skip(self, handle: _JobHandle, worker: str,
+                        country: Optional[str], ip: str,
+                        result: Dict[str, Any], threshold: float,
+                        stage: str) -> None:
+        """Gate rechazo la IP (score alto o cache de riesgo): skip."""
+        handle.checker_failures = 0  # el checker respondio
+        handle.mark_skip()
+        log_event(
+            handle.job_id, worker, level="skip",
+            kind="ip_blacklisted" if result["cached"] else "ip_risk",
+            ip=ip, country=country or "",
+            detail=("{0} — base de riesgo (cache, score {1}), sin "
+                     "consultar".format(stage, result["score"])
+                     if result["cached"] else
+                     "{0} — score {1} > umbral {2}, ip guardada como "
+                     "riesgo".format(stage, result["score"], threshold)))
+
+    def _gate_unknown_skip(self, handle: _JobHandle, worker: str,
+                           country: Optional[str], ip: Optional[str],
+                           result: Dict[str, Any], stage: str) -> None:
+        """Checker cayo evaluando la IP (fail-closed): skip (+ kill)."""
+        handle.mark_skip()
+        if self._register_checker_failure(handle):
+            log_event(
+                handle.job_id, worker, level="error", kind="checker_dead",
+                ip=ip or "", country=country or "",
+                detail="CHECKER CAIDO ({0}): {1} caidas consecutivas — "
+                       "FLUJO DETENIDO. Error: {2}".format(
+                           stage, handle.checker_max_failures,
+                           result["error"]))
+        else:
+            log_event(
+                handle.job_id, worker, level="warn", kind="ip_check_fail",
+                ip=ip or "", country=country or "",
+                detail="{0} — checker fallo, VISTA BLOQUEADA (fail-closed):"
+                       " {1}".format(stage, result["error"]))
+
+    @staticmethod
+    def _gate_score_ok(handle: _JobHandle, worker: str,
+                       country: Optional[str], ip: str,
+                       result: Dict[str, Any], threshold: float,
+                       stage: str) -> None:
+        handle.checker_failures = 0
+        log_event(handle.job_id, worker, kind="ip_score", ip=ip,
+                  country=country or "",
+                  detail="{0}: score {1} <= {2} ({3}) — ok".format(
+                      stage, result["score"], threshold,
+                      result["level"] or "sin nivel"))
+
     def _one_view(self, handle: _JobHandle, worker: str,
-                  rng: random.Random) -> None:
+                  rng: random.Random) -> str:
+        """Una vista. Devuelve 'ok' (vista completa) o 'skip' — el
+        worker reintenta INMEDIATO, sin pausa, en los skips (pedido:
+        minimizar el tiempo hasta la IP aceptada).
+
+        FASE 1 — pre-check por requests (SIN navegador): la IP la
+        pinea el sid del proxy, no el kernel. Probe (~2s) -> gate de
+        score (cache-first) -> anti-repeat gratis. Las IPs malas se
+        descartan sin haber tocado el navegador (~8s vs ~30-50s del
+        flujo anterior lanzando kernel para descubrir nada).
+
+        FASE 1b — verificacion post-launch: goto in-browser -> IP
+        real de la sesion. AMBOS proveedores reemplazan IPs caidas
+        sin avisar (verificado en sus docs): si difiere de la
+        pre-aprobada, la REAL se evalua IN-SITU. Nunca una vista navega
+        con una IP de estado desconocido.
+
+        Proxies sin {session} (rotacion por request): el pre-check no
+        puede garantizar la IP del navegador -> gate post-launch como
+        siempre (goto + evaluate).
+        """
         cfg = handle.behaviour
         countries = cfg["countries"]
         country = rotors.roll_weighted(countries, rng) if countries else None
+        provider = cfg["providers"][handle.provider_index]
+        proxy_url = provider["proxy"]
+        sticky = "{session}" in proxy_url
+        sid = uuid.uuid4().hex[:12]  # mismo formato que el nucleo
+        threshold = cfg["ip_check_max_score"]
+        pre_ip: Optional[str] = None
 
-        browser = handle.mobile.new_session(country=country)
+        # ------- FASE 0: banco (sesion pre-aprobada, FIFO) -------
+        # el gate ya paso al llenar; la verificacion 1b post-launch es
+        # la garantia fina (ambos proveedores reemplazan IPs caidas)
+        if cfg["pool_consume"] and sticky:
+            ttl = handle.provider_ttls.get(provider["label"], 30)
+            row = session_pool.take_session(
+                handle.config_id, provider["label"], country or "", ttl)
+            if row is not None:
+                sid = row["sid"]
+                pre_ip = row["ip"]
+                log_event(handle.job_id, worker, kind="pool_take",
+                          ip=pre_ip, country=country or "",
+                          detail="sesion del banco (score {0}, FIFO — "
+                                 "la mas vieja primero)".format(row["score"]))
+                if not self._ip_is_fresh(handle, pre_ip, cfg["domains"],
+                                         cfg["ip_reuse_days"]):
+                    # al llenar se filtro, pero pudo usarse mientras
+                    # estuvo en cola: repetida -> rotacion + siguiente
+                    handle.mark_skip()
+                    self._register_provider_repeat(handle)
+                    log_event(handle.job_id, worker, level="skip",
+                              kind="ip_skip", ip=pre_ip, country=country or "",
+                              detail="ip del banco ya usada en {0} dias".format(
+                                  cfg["ip_reuse_days"]))
+                    return "skip"
+
+        # ------- FASE 1: pre-check propio (solo si no vino del banco) -------
+        if sticky and pre_ip is None:
+            probe_url = mapping.resolve_session_proxy(proxy_url, country, sid)
+            pre_ip = ipcheck.probe_exit_ip(probe_url, cfg["ip_endpoint"])
+            if pre_ip:
+                log_event(handle.job_id, worker, kind="ip_probe", ip=pre_ip,
+                          country=country or "",
+                          detail="probe por requests (sid {0}…, sin "
+                                 "navegador)".format(sid[:6]))
+                if cfg["ip_check_enabled"]:
+                    result = ipcheck.evaluate(
+                        pre_ip, threshold, handle.ip_lookup)
+                    if result["verdict"] == "risk":
+                        self._gate_risk_skip(
+                            handle, worker, country, pre_ip, result,
+                            threshold, "pre-check")
+                        return "skip"
+                    if result["verdict"] == "unknown":
+                        self._gate_unknown_skip(
+                            handle, worker, country, pre_ip,
+                            result, "pre-check")
+                        return "skip"
+                    self._gate_score_ok(
+                        handle, worker, country, pre_ip,
+                        result, threshold, "pre-check")
+                # anti-repeat PRE: gratis, sin gastar el launch
+                if not self._ip_is_fresh(handle, pre_ip, cfg["domains"],
+                                         cfg["ip_reuse_days"]):
+                    handle.mark_skip()
+                    self._register_provider_repeat(handle)
+                    log_event(handle.job_id, worker, level="skip",
+                               kind="ip_skip", ip=pre_ip, country=country or "",
+                               detail="ip ya usada en {0} dias — probe "
+                                      "descartada sin launch".format(
+                                          cfg["ip_reuse_days"]))
+                    return "skip"
+            elif cfg["ip_check_enabled"]:
+                # fail-closed: sin IP probeada no hay gate que confiar
+                handle.mark_skip()
+                log_event(handle.job_id, worker, level="warn",
+                          kind="probe_fail", country=country or "",
+                          detail="probe de ip fallo — sin IP conocida, "
+                                 "sesion ni se lanza (fail-closed)")
+                return "skip"
+
+        # ------- FASE 1b: launch + verificacion de la IP real -------
+        browser = handle.mobile.new_session(
+            country=country, session_id=sid if sticky else None)
         identity = browser.identity
         profile = identity["profile"]
+        real_ip: Optional[str] = None
         try:
             log_event(handle.job_id, worker, kind="session_open",
                       detail="sesion abierta ({0})".format(country or "proxy fijo"),
                       profile=profile, model=identity.get("model") or "",
-                      environment=identity.get("environment", ""))
-
+                      environment=identity.get("environment", ""),
+                      ip=pre_ip or "")
             page = browser.new_page()
 
-            # 1. IP de salida por el proxy (mismo patron del ejemplo, sin
-            #    selenium-wire: el dominio entro a allow_domains en mapping)
-            ip = None
             try:
                 response = page.goto(cfg["ip_endpoint"], timeout=30000)
                 if response is not None:
-                    ip = _extract_ip(response.text())
-            except Exception as exc:  # sin IP conocida seguimos igual
+                    real_ip = ipcheck.extract_ip(response.text())
+            except Exception as exc:
                 log_event(handle.job_id, worker, level="warn", kind="ip_check",
-                          detail="ip check fallo: {0}".format(exc))
-            if ip:
-                log_event(handle.job_id, worker, kind="ip_ready", ip=ip,
-                          country=country or "",
-                          detail="ip de salida lista")
+                          detail="verificacion goto fallo: {0}".format(exc))
 
-            # 2. ventana anti-IP-repetida (puerto de IsValidView)
-            if ip and not self._ip_is_fresh(handle, ip, cfg["domains"],
-                                            cfg["ip_reuse_days"]):
+            if real_ip is None and cfg["ip_check_enabled"]:
+                # fail-closed: no se puede verificar la IP de esta sesion
+                handle.mark_skip()
+                log_event(handle.job_id, worker, level="warn",
+                          kind="verify_fail", ip=pre_ip or "",
+                          country=country or "",
+                          detail="sin IP verificable en la sesion — "
+                                 "descartada (fail-closed)")
+                return "skip"
+
+            if pre_ip and real_ip and real_ip != pre_ip:
+                # la pre-aprobada murio: el gateway asigno otra — evaluar
+                # la REAL in-situ (estado conocido SIEMPRE)
+                log_event(handle.job_id, worker, level="warn",
+                          kind="ip_mismatch", ip=real_ip,
+                          country=country or "",
+                          detail="ip cambio tras el pre-check "
+                                 "({0} -> {1})".format(pre_ip, real_ip))
+                if cfg["ip_check_enabled"]:
+                    result = ipcheck.evaluate(
+                        real_ip, threshold, handle.ip_lookup)
+                    if result["verdict"] == "risk":
+                        self._gate_risk_skip(
+                            handle, worker, country, real_ip, result,
+                            threshold, "mismatch in-situ")
+                        return "skip"
+                    if result["verdict"] == "unknown":
+                        self._gate_unknown_skip(
+                            handle, worker, country, real_ip,
+                            result, "mismatch in-situ")
+                        return "skip"
+                    self._gate_score_ok(
+                        handle, worker, country, real_ip,
+                        result, threshold, "mismatch reevaluada")
+            elif pre_ip and real_ip == pre_ip:
+                log_event(handle.job_id, worker, kind="ip_verified",
+                          ip=real_ip, country=country or "",
+                          detail="coincide con la pre-aprobada — "
+                                 "confianza total")
+
+            if not pre_ip and cfg["ip_check_enabled"] and real_ip:
+                # proxy sin sticky: gate post-launch como siempre
+                result = ipcheck.evaluate(
+                    real_ip, threshold, handle.ip_lookup)
+                if result["verdict"] == "risk":
+                    self._gate_risk_skip(
+                        handle, worker, country, real_ip, result,
+                        threshold, "post-launch")
+                    return "skip"
+                if result["verdict"] == "unknown":
+                    self._gate_unknown_skip(
+                        handle, worker, country, real_ip,
+                        result, "post-launch")
+                    return "skip"
+                self._gate_score_ok(
+                    handle, worker, country, real_ip,
+                    result, threshold, "post-launch")
+
+            # ------- anti-repeat FINAL contra la IP REAL de la sesion -------
+            if real_ip and not self._ip_is_fresh(handle, real_ip,
+                                                 cfg["domains"],
+                                                 cfg["ip_reuse_days"]):
                 handle.mark_skip()
                 self._register_provider_repeat(handle)
-                log_event(handle.job_id, worker, level="skip", kind="ip_skip",
-                          ip=ip, country=country or "",
-                          detail="ip ya usada en {0} dias — vista descartada".format(
-                              cfg["ip_reuse_days"]))
-                return  # no cuenta como vista ni como error
+                log_event(handle.job_id, worker, level="skip",
+                          kind="ip_skip", ip=real_ip, country=country or "",
+                          detail="ip ya usada en {0} dias — vista "
+                                 "descartada".format(cfg["ip_reuse_days"]))
+                return "skip"
 
-            # 2b. ip check FAIL-CLOSED: con el check activo, la vista
-            # OBLIGATORIAMENTE pasa el score. Sin score no hay vista.
-            if cfg["ip_check_enabled"] and ip:
-                result = ipcheck.evaluate(
-                    ip, cfg["ip_check_max_score"], handle.ip_lookup)
-                if result["verdict"] == "risk":
-                    handle.checker_failures = 0  # el checker respondio
-                    handle.mark_skip()
-                    log_event(
-                        handle.job_id, worker, level="skip",
-                        kind="ip_blacklisted" if result["cached"] else "ip_risk",
-                        ip=ip, country=country or "",
-                        detail=("ip en base de riesgo (cache, score {0}) — sin "
-                                "consultar, sesion cerrada".format(result["score"])
-                                if result["cached"] else
-                                "score {0} > umbral {1} — ip guardada como "
-                                "riesgo, sesion cerrada".format(
-                                    result["score"], cfg["ip_check_max_score"])))
-                    return  # cerrada en el finally; proxima iteracion
-                if result["verdict"] == "unknown":
-                    # FAIL-CLOSED: la vista se bloquea completa. Y si el
-                    # checker cae MUY seguido, TODO el flujo se detiene.
-                    handle.mark_skip()
-                    if self._register_checker_failure(handle):
-                        log_event(
-                            handle.job_id, worker, level="error",
-                            kind="checker_dead",
-                            ip=ip, country=country or "",
-                            detail="CHECKER CAIDO: {0} caidas consecutivas "
-                                   "({1}) — FLUJO DETENIDO. Registro del "
-                                   "error: {2}".format(
-                                       handle.checker_max_failures,
-                                       "checker_max_failures en Ajustes",
-                                       result["error"]))
-                    else:
-                        log_event(
-                            handle.job_id, worker, level="warn",
-                            kind="ip_check_fail",
-                            ip=ip, country=country or "",
-                            detail="checker fallo — VISTA BLOQUEADA (fail-"
-                                   "closed): {0}".format(result["error"]))
-                    return  # bloqueada; proxima iteracion
-                # score ok
-                handle.checker_failures = 0
-                log_event(handle.job_id, worker, kind="ip_score", ip=ip,
-                          country=country or "",
-                          detail="score {0} <= {1} ({2}) — ok".format(
-                              result["score"], cfg["ip_check_max_score"],
-                              result["level"] or "sin nivel"))
+            ip = real_ip or pre_ip  # fuente de verdad para el registro
 
             # 3. URL destino + fbclid
             url = handle.picker.choose()
@@ -617,8 +870,10 @@ class JobRunner:
                       country=country or "", url=url,
                       detail="vista {0}/{1} registrada".format(
                           handle.valid, handle.views_target))
+            return "ok"
         finally:
-            self._close_session(handle, worker, browser, profile, ip)
+            self._close_session(handle, worker, browser, profile,
+                                real_ip or pre_ip)
 
     def _close_session(self, handle: _JobHandle, worker: str,
                         browser: Any, profile: str,

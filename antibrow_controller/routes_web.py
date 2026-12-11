@@ -106,6 +106,9 @@ def config_from_form() -> Dict[str, Any]:
         "blocked_patterns": json.dumps(csv_list(request.form.get("blocked_patterns", ""))),
         "sfp_enabled": 1 if request.form.get("sfp_enabled") else 0,
         "sfp_domains": json.dumps(csv_list(request.form.get("sfp_domains", ""))),
+        "pool_enabled": 1 if request.form.get("pool_enabled") else 0,
+        "pool_threads": int(_number("pool_threads", 2, lo=1, hi=16, integer=True)),
+        "pool_consume": 1 if request.form.get("pool_consume") else 0,
         "ip_endpoint": request.form.get("ip_endpoint", "").strip()
         or "https://api.ipify.org/?format=json",
         "scripts_pre": json.dumps(csv_list(request.form.get("scripts_pre", ""))),
@@ -243,6 +246,9 @@ def form_defaults(row: Any = None) -> Dict[str, Any]:
         "blocked_patterns": as_csv("blocked_patterns"),
         "sfp_enabled": bool(num("sfp_enabled", 0)),
         "sfp_domains": as_csv("sfp_domains"),
+        "pool_enabled": bool(num("pool_enabled", 0)),
+        "pool_threads": num("pool_threads", 2),
+        "pool_consume": bool(num("pool_consume", 0)),
         "ip_endpoint": text("ip_endpoint", "https://api.ipify.org/?format=json"),
         "ip_check_enabled": bool(num("ip_check_enabled", 0)),
         "ip_check_max_score": num("ip_check_max_score", 30),
@@ -408,6 +414,7 @@ def settings_page():
                 "max_threads", 32, lo=1, hi=256, integer=True)),
             "ip_endpoint": request.form.get("ip_endpoint", "").strip()
             or "https://api.ipify.org/?format=json",
+            "provider_ttls": request.form.get("provider_ttls", "").strip(),
         }
         global_settings.set_many(
             {k: (", ".join(v) if isinstance(v, list) else v)

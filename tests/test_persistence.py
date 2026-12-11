@@ -99,12 +99,49 @@ def test_migrate_agrega_columnas_sin_perder_datos(tmp_path, monkeypatch):
     init_db()  # debe crear el resto de tablas Y migrar config
 
     conn = sqlite3.connect(target)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(config)")}
-    for _table, column, _ddl in MIGRATIONS:
-        assert column in columns, "falta migrar {0}".format(column)
+    for table, column, _ddl in MIGRATIONS:
+        columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info({0})".format(table))}
+        assert column in columns, "falta migrar {0}.{1}".format(
+            table, column)
     row = conn.execute("SELECT name FROM config").fetchone()
     conn.close()
     assert row is not None and row[0] == "querida"  # los datos VIVEN
+
+
+def test_migrate_ip_cache_vieja_gana_payload_sin_perder_datos(
+        tmp_path, monkeypatch):
+    """La evolucion delicada (Ley de no perdida): ip_cache VIEJA sin la
+    columna data la gana por ALTER y los scores existentes quedan."""
+    import antibrow_controller.db as db_mod
+
+    target = tmp_path / "vieja-ip.sqlite"
+    monkeypatch.setattr(db_mod, "DB_PATH", target)
+    conn = sqlite3.connect(target)
+    conn.executescript("""
+        CREATE TABLE ip_cache (
+          ip TEXT PRIMARY KEY,
+          score REAL NOT NULL,
+          risk INTEGER NOT NULL DEFAULT 0,
+          level TEXT NOT NULL DEFAULT '',
+          hits INTEGER NOT NULL DEFAULT 0,
+          checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO ip_cache (ip, score, risk, level, hits)
+          VALUES ('1.2.3.4', 75, 1, 'High Risk', 3);
+    """)
+    conn.commit()
+    conn.close()
+
+    db_mod.init_db()  # migra: ip_cache gana data por ALTER
+
+    conn = sqlite3.connect(target)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(ip_cache)")}
+    assert "data" in columns
+    row = conn.execute(
+        "SELECT score, risk, hits FROM ip_cache WHERE ip='1.2.3.4'").fetchone()
+    conn.close()
+    assert row == (75, 1, 3)  # el conocimiento del usuario INTACTO
 
 
 def test_migrate_sobre_db_fresca_es_noop(tmp_path, monkeypatch):

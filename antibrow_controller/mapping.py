@@ -205,6 +205,10 @@ def behaviour(row: Any) -> Dict[str, Any]:
         # multi-proveedor con failover por IPs repetidas
         "providers": providers,
         "provider_switch_after": int(row["provider_switch_after"] or 0),
+        # banco de sesiones (pool de checkers)
+        "pool_enabled": bool(row["pool_enabled"]),
+        "pool_threads": max(1, int(row["pool_threads"] or 2)),
+        "pool_consume": bool(row["pool_consume"]),
         "inject_fbclid": bool(row["inject_fbclid"]),
         "scroll_target": (row["scroll_target"] or "").strip(),
         "scripts_pre": json.loads(row["scripts_pre"] or "[]"),
@@ -216,6 +220,23 @@ def behaviour(row: Any) -> Dict[str, Any]:
         "click_prob": float(row["click_prob"]),
         "domains": list(dict.fromkeys(domains_of(urls))),
     }
+
+
+def resolve_session_proxy(template: str, country: Optional[str],
+                           sid: str) -> str:
+    """Sustituye {country}/{session} de la plantilla RESUELTA.
+
+    Misma semantica que el nucleo (verificado contra engine.py): el
+    pre-check de requests arma la URL EXACTA que usara
+    ``new_session(country=X, session_id=sid)`` — por eso la IP que el
+    probe ve es la misma que el navegador usara (pinneo por sid).
+    """
+    out = template
+    if "{session}" in out:
+        out = out.replace("{session}", sid)
+    if "{country}" in out and country:
+        out = out.replace("{country}", str(country))
+    return out
 
 
 def script_path(name: str) -> Path:

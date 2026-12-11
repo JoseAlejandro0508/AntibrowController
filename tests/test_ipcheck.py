@@ -67,6 +67,31 @@ def test_ip_buena_se_recomprueba_porque_el_score_cambia(tmp_db):
     assert row["risk"] == 1 and row["score"] == 88  # quedo la ultima verdad
 
 
+def test_evaluate_almacena_el_payload_completo_del_checker(tmp_db):
+    """El conocimiento reaprovechable: TODO lo que devuelve el checker
+    queda guardado (pais, ISP, flags, fuentes) — cero re-scrape futuro."""
+    payload = '{"ip": "5.5.5.5", "risk_score": 8, "risk_level": "Low", "isp": {"isp": "Comcast"}, "location": {"country": "US"}}'
+
+    def lookup(ip):
+        return {"score": 8, "level": "Low", "data": payload}
+
+    evaluate("5.5.5.5", 30, lookup)
+    with tmp_db.db() as conn:
+        row = conn.execute(
+            "SELECT data FROM ip_cache WHERE ip = '5.5.5.5'").fetchone()
+    assert '"Comcast"' in row["data"]
+
+    # un lookup posterior SIN data no pisa el conocimiento guardado
+    def lookup_sin_data(ip):
+        return {"score": 9, "level": "Low"}
+
+    evaluate("5.5.5.5", 30, lookup_sin_data)
+    with tmp_db.db() as conn:
+        row = conn.execute(
+            "SELECT data FROM ip_cache WHERE ip = '5.5.5.5'").fetchone()
+    assert '"Comcast"' in row["data"]  # CASE: conserva el payload viejo
+
+
 def test_checker_caido_devuelve_unknown_sin_cachear_basura(tmp_db):
     # FAIL-CLOSED: el RUNNER bloquea la vista y tras N caidas mata el
     # job (ver test_db_runner); evaluate solo informa el error y

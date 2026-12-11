@@ -26,6 +26,9 @@ DEFAULTS: Dict[str, str] = {
     "max_threads": "32",
     # Default de ip_endpoint para configs nuevas.
     "ip_endpoint": "https://api.ipify.org/?format=json",
+    # ventanas por proveedor (minutos), CSV host:minutos — defaults
+    # verificados de las docs: nodemaven sticky 24h, dataimpulse ~30min
+    "provider_ttls": "gate.nodemaven.com:8080:1440, gw.dataimpulse.com:823:30",
     # Ultimo error del scheduler (lo escribe el, lo lee la UI).
     "scheduler_last_error": "",
 }

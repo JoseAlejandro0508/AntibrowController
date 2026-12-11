@@ -73,25 +73,58 @@ Python 3.10+. SQLite embebido (WAL) — nada que instalar de base de datos.
 ### El ciclo de CADA vista (por worker)
 
 ```
-sesión nueva (perfil único) bajo proxy
-  → traer la IP de salida (endpoint propio, va por el proxy)
-  → ventana anti-IP-repetida       (query local, gratis — si ya se usó
-                                    en X días: skip y próxima)
-  → IP CHECK (si está activado)     (cache-first, ver abajo — si el
-                                    score supera el umbral: sesión
-                                    cerrada y próxima)
-  → elegir URL (sesgo humano) + fbclid sintético
-  → goto con referer coherente al entorno sorteado (facebook_app →
-    lm.facebook / chrome_facebook → m.facebook)
-  → scroll al target → scripts PRE → permanencia (time_sleep + jitter)
-  → scripts POST → clicks (targets + ads en shadow root)
-  → registrar vista (DB) → cerrar sesión → pausa anti-detect
+FASE 0 — BANCO (si está activo): toma la sesión MÁS VIEJA del país
+  sorteado dentro de la ventana del proveedor (FIFO: aprovechá antes
+  de que venza). El score ya pasó al llenar — cero espera.
+FASE 1 — PRE-CHECK (si el banco no tiene): sid nuevo + probe de IP por
+  requests (~2s, SIN navegador) → gate de score (cache-first) →
+  ventana anti-repetida (gratis). IP mala = descarte inmediato, sin
+  timers ni launch (~8s vs ~30-50s del flujo viejo lanzando kernel
+  para descubrir nada).
+FASE 1b — VERIFICACIÓN POST-LAUNCH: el navegador confirma su IP real
+  (goto in-browser). AMBOS proveedores reemplazan IPs caídas sin avisar
+  (verificado en sus docs): si difiere de la pre-aprobada, la NUEVA se
+  evalúa IN-SITU. Nunca una vista navega con una IP de estado
+  desconocido.
+  ├─ coincide → confianza total → flujo
+  ├─ difiere + la nueva pasa → la vista sigue con la nueva
+  └─ difiere + no pasa / goto falla (con check activo) → cierre YA
+flujo normal:
+  elegir URL (sesgo humano) + fbclid → goto con referer coherente al
+  entorno sorteado (facebook_app → lm.facebook / chrome → m.facebook)
+  → scroll → scripts PRE → permanencia (time_sleep + jitter)
+  → scripts POST → clicks → registrar vista → cerrar
 ```
 
-Todo lo que ocurre queda como **eventos append-only** (un INSERT por
-evento — nada se pisa): el panel de log en vivo hace polling
-incremental cada 1.5s y ves IP cargada, página cargada, próxima
-iteración, skips y errores, cada uno con su worker y timestamp.
+Los skips (riesgo, repetida, checker) reintentan **inmediato** — la
+pausa anti-detect corre solo tras vistas completas. Todo queda como
+eventos append-only: el panel de log muestra cada fase (`ip_probe`,
+`ip_score`, `ip_verified`, `ip_mismatch`, `pool_take`, `pool_fill`).
+
+### 🏦 Banco de sesiones (pool de checkers)
+
+Por perfil: activás el **pool de checkers** (N hilos en paralelo) y
+opcionalmente el **consumo FIFO**. El banco es la tabla
+`session_pool` — sesiones pre-aprobadas a la cola:
+
+- **Llenado**: cada hilo sortea país con las probabilidades DEL
+  PERFIL (el banco respira como el perfil), proveedor activo, probe,
+  **anti-repetida** (la IP no debe estar en el banco NI haber
+  generado vista dentro de `ip_reuse_days`), gate de score → sesión a
+  la cola con `(sid, ip, score)`.
+- **LEY de integridad**: si el cheque falla, NADA se almacena — el
+  banco contiene solo información real y verificada, siempre.
+- **Consumo**: FIFO por antigüedad dentro del país (las más viejas
+  primero — aprovechá antes de vencer). Banco vacío → pre-check
+  propio como fallback, nunca se espera.
+- **Ventanas por proveedor** (Ajustes, CSV `host:minutos`,
+  defaults verificados de las docs): vencida = `expired`, jamás se
+  usa — **pero no se borra**: la sesión muere, el conocimiento de su
+  IP (en `ip_cache`) queda para siempre.
+- **Conocimiento de IPs**: cada cheque guarda el **payload COMPLETO**
+  del checker (`ip_cache.data`: país, ISP, flags, fuentes) — la
+  próxima vez que esa IP aparezca, el score sale de la DB en cero
+  segundos y cero scraping.
 
 ### Plantilla de proxy (la regla de oro)
 

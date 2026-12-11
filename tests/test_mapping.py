@@ -13,6 +13,7 @@ from antibrow_controller.mapping import (
     make_solo_first_party,
     parse_countries,
     resolve_proxy,
+    resolve_session_proxy,
 )
 
 
@@ -49,6 +50,9 @@ def make_row(**overrides) -> dict:
              "user": "u2", "pass": "p2", "host": "gw.otro.com:8000"},
         ]),
         "provider_switch_after": 3,
+        "pool_enabled": 1,
+        "pool_threads": 3,
+        "pool_consume": 1,
         "inject_fbclid": 1,
         "scroll_target": "#countdown",
         "scripts_pre": json.dumps([]),
@@ -187,6 +191,29 @@ def test_behaviour_providers_compat_sin_json():
     assert len(params["providers"]) == 1
     assert params["providers"][0]["proxy"].startswith("http://u1-")
     assert params["provider_switch_after"] == 0
+
+
+# ----------------------------------------------------------------------
+# resolve_session_proxy: la URL EXACTA que usara new_session(country, sid)
+# ----------------------------------------------------------------------
+def test_resolve_session_proxy_sustituye_y_deja_igual_al_nucleo():
+    template = ("http://u1-country-{country}-session-{session}:p1"
+                "@gate.proveedor.com:7000")
+    out = resolve_session_proxy(template, "mx", "abc123def456")
+    assert out == ("http://u1-country-mx-session-abc123def456:p1"
+                   "@gate.proveedor.com:7000")
+
+
+def test_resolve_session_proxy_sin_placeholders():
+    out = resolve_session_proxy("http://u:p@g:1", "us", "sid1")
+    assert out == "http://u:p@g:1"
+
+
+def test_resolve_session_proxy_country_vacio_no_toca():
+    template = "http://u-country-{country}-session-{session}:p@g:1"
+    out = resolve_session_proxy(template, None, "mitsid")
+    assert "{country}" in out          # sin pais: el launch frene despues
+    assert "session-mitsid" in out     # el sid si se sustituyo
 
 
 # ----------------------------------------------------------------------
