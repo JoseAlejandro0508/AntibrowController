@@ -166,6 +166,23 @@ class StickyRotationProvider:
         self._failures = 0
         self.rotations = 0
         self._lock = threading.Lock()  # fillers + worker concurrente
+        # al rotar se invoca SI esta seteado (make_lookup inyecta el
+        # swap de la session HTTP: ver comentario de la clase)
+        self._on_rotate: Optional[Callable[[], None]] = None
+
+    def set_on_rotate(self, callback: Callable[[], None]) -> None:
+        """Inyecta el swap de session HTTP al rotar (lo arma make_lookup).
+
+        Por que hace falta (hallazgo del usuario, verificado contra
+        checker.py): el IPChecker reusa UNA requests.Session para todos
+        los fetches — con proxy HTTP el tunel CONNECT queda cacheado en
+        el pool con SU IP de salida; mientras viva, TODOS los fetches
+        salen por esa misma IP (DataImpulse rota por CONEXION, no por
+        request). Para entradas SIN {session}, rotar el tag no cambia
+        la URL -> urllib3 reusa el mismo tunel -> la misma IP
+        desafiada. Cerrar la session al rotar fuerza el tunel nuevo.
+        """
+        self._on_rotate = callback
 
     # -- contrato ProxyProvider (Protocol estructural de ipscore) --
     def next_proxy(self):
@@ -191,6 +208,11 @@ class StickyRotationProvider:
         self._tag = uuid.uuid4().hex[:8]
         self._index = (self._index + 1) % len(self._urls)
         self.rotations += 1
+        if self._on_rotate is not None:
+            try:
+                self._on_rotate()
+            except Exception:
+                pass  # el swap de session es best-effort: la rotacion sigue
 
     def _resolved(self) -> str:
         return self._urls[self._index].replace("{session}", self._tag)
@@ -224,7 +246,17 @@ def make_lookup(proxy_urls: list,
     if proxy_urls:
         provider = StickyRotationProvider(proxy_urls,
                                           rotate_after=rotate_after)
-        checker = IPChecker(proxy_provider=provider)
+        # session INYECTADA (el constructor del checker la acepta): el
+        # swap al rotar la cierra y la renueva — sin esto, las entradas
+        # SIN {session} reusan el tunel viejo con la misma IP desafiada
+        session = _requests.Session()
+        checker = IPChecker(proxy_provider=provider, session=session)
+
+        def _swap_session() -> None:
+            session.close()  # mata el pool: el proximo tunel = IP nueva
+            checker._session = _requests.Session()
+
+        provider.set_on_rotate(_swap_session)
     else:
         checker = IPChecker(allow_direct_fallback=True)
         provider = None

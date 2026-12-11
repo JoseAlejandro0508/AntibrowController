@@ -74,6 +74,34 @@ def test_urls_sin_session_quedan_rotativas_puras_tal_cual():
     assert proxy.url == "http://u:p@g:1"  # sin marcador: intacta
 
 
+def test_al_rotar_se_invoca_el_swap_de_session():
+    """El hallazgo del usuario: DataImpulse rota por CONEXION, no por
+    request — el tunel CONNECT vive en el pool de la session mientras
+    nadie la cierre. Al rotar hay que MATAR la session para que la
+    entrada SIN {session} tambien renueve su IP."""
+    calls = []
+    provider = StickyRotationProvider(["http://u:p@g:1"], rotate_after=2)
+    provider.set_on_rotate(lambda: calls.append("swap"))
+    provider.report_failure(None)
+    assert calls == []              # 1 fallo: todavia no rota
+    provider.report_failure(None)   # 2: umbral -> rota -> swap
+    assert calls == ["swap"]
+    assert provider.rotations == 1
+
+
+def test_swap_que_explota_no_frena_la_rotacion():
+    # best-effort: la rotacion (tag/URL) SIEMPRE ocurre
+    def boom():
+        raise RuntimeError("pool cerrado a medias")
+
+    provider = StickyRotationProvider(
+        ["http://u:p@g:1", "http://u:p2@g:2"], rotate_after=1)
+    provider.set_on_rotate(boom)
+    provider.report_failure(None)
+    assert provider.rotations == 1
+    assert "g:2" in provider.next_proxy().url  # roto igual
+
+
 def test_concurrencia_filler_worker_sin_carrera():
     """fillers + worker llaman concurrente: el contador y la rotacion
     viven bajo lock — la semantica no se corrompe."""
