@@ -182,6 +182,19 @@ Con el check ACTIVO, cada IP de sesión pasa por este flujo:
 - **Las IPs con buen score se RE-COMPRUEBAN** en visitas siguientes,
   porque el score cambia con el tiempo (una IP puede degradarse).
   Las de riesgo, nunca.
+
+### 🧲 Checker sticky con rotación por fallos (semántica del usuario)
+
+El proxy del checker NO rota por request: el sistema **pinea la
+sesión que funciona** (marcador `{session}` en las URLs de Ajustes —
+DataImpulse `;sessid.{session}`, NodeMaven `-sid-chk-{session}`) y
+solo rota tras `checker_rotate_after` fallos CONSECUTIVOS: rotación
+quirúrgica (nuevo tag → IP pineada nueva + siguiente URL base) sin
+congelar nada. La lección medida: el rotativo puro hacía de cada
+fetch una ruleta ante Cloudflare (31 `pool_unknown` en un job); el
+sticky la convierte en un sorteo por vida de la IP, y un fetch que
+responde (score ok o riesgo) **mantiene** la entrada. Sin `{session}`
+la entrada queda rotativa pura como siempre.
 - Con el check **DESACTIVADO** → ni consulta ni cache: el paso se
   salta por completo y el flujo es el clásico.
 

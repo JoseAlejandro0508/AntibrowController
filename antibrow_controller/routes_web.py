@@ -410,6 +410,8 @@ def settings_page():
             "checker_proxies": csv_list(request.form.get("checker_proxies", "")),
             "checker_max_failures": int(_number(
                 "checker_max_failures", 5, lo=1, hi=1000, integer=True)),
+            "checker_rotate_after": int(_number(
+                "checker_rotate_after", 3, lo=1, hi=100, integer=True)),
             "max_threads": int(_number(
                 "max_threads", 32, lo=1, hi=256, integer=True)),
             "ip_endpoint": request.form.get("ip_endpoint", "").strip()

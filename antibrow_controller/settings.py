@@ -22,6 +22,9 @@ DEFAULTS: Dict[str, str] = {
     # Caídas CONSECUTIVAS del checker que paran TODO el job
     # (fail-closed: con el check activo, sin score no hay vista).
     "checker_max_failures": "5",
+    # Fallos CONSECUTIVOS del checker que ROTAN su proxy/sesion
+    # (semantica StickyRotationProvider: mantiene el que funciona).
+    "checker_rotate_after": "3",
     # Cap global de workers por job (sanidad del host).
     "max_threads": "32",
     # Default de ip_endpoint para configs nuevas.
@@ -34,7 +37,7 @@ DEFAULTS: Dict[str, str] = {
 }
 
 _LIST_KEYS = {"checker_proxies"}
-_INT_KEYS = {"checker_max_failures", "max_threads"}
+_INT_KEYS = {"checker_max_failures", "checker_rotate_after", "max_threads"}
 
 
 def get_all() -> Dict[str, Any]:

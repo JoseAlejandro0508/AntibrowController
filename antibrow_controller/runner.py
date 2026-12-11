@@ -289,7 +289,8 @@ class JobRunner:
         # pasa el score — sin score no hay vista.
         if params["ip_check_enabled"]:
             handle.ip_lookup = ipcheck.make_lookup(
-                global_settings["checker_proxies"])
+                global_settings["checker_proxies"],
+                rotate_after=int(global_settings.get("checker_rotate_after", 3)))
 
         # solo first-party: guard del nucleo (ver mapping.make_solo_first_party).
         # Parties = hosts de las URLs del perfil (first-party por

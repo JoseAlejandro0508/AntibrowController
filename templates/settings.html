@@ -16,11 +16,14 @@
 <form method="post">
   <label for="checker_proxies">Proxies del CHECKER (CSV de URLs completas)</label>
   <textarea class="mono" name="checker_proxies" id="checker_proxies" rows="3" placeholder="http://user:pass@gate.vendor.com:8000,http://user:pass@g2.vendor.com:8000">{{ raw['checker_proxies'] }}</textarea>
-  <p class="hint">ipscore.me rate-limitea por IP: el checker sale por SUS propios proxies, no por los del bot. <strong>⚠️ PONÉ 2-3 ENTRADAS con sessid distintos</strong> (la lib congela por ENTRADA, no por IP: con una sola URL, un fetch desafortunado congela el pipeline entero 60s):<br>
-  <code>http://TU_LOGIN__cr.us;sessid.chk-a1:TU_CLAVE@gw.dataimpulse.com:823</code><br>
-  <code>http://TU_LOGIN__cr.us;sessid.chk-b2:TU_CLAVE@gw.dataimpulse.com:823</code><br>
-  <code>http://TU_USER-country-us-sid-chk-c3-filter-high:TU_CLAVE@gate.nodemaven.com:8080</code><br>
-  Un fetch cruzado congela 1 de 3 — las otras siguen. Vacío = consultas directas (solo pruebas).</p>
+  <p class="hint">ipscore.me rate-limitea por IP: el checker sale por SUS propios proxies. <strong>Usá el marcador <code>{session}</code> para STICKY</strong> — el sistema pinea la IP que funciona y solo rota tras los fallos configurados abajo (el rotativo puro hace de cada fetch una ruleta ante Cloudflare):<br>
+  <code>http://61da…__cr.us;sessid.{session}:98f4…@gw.dataimpulse.com:823</code><br>
+  <code>http://TU_USER-country-us-sid-chk-{session}-filter-high:TU_CLAVE@gate.nodemaven.com:8080</code><br>
+  Sin <code>{session}</code> la entrada queda rotativa pura. Vacío = consultas directas (solo pruebas).</p>
+
+  <label for="checker_rotate_after">Rotar el proxy del checker tras N fallos consecutivos</label>
+  <input type="number" name="checker_rotate_after" id="checker_rotate_after" value="{{ parsed['checker_rotate_after'] }}" min="1" max="100">
+  <p class="hint">Semántica sticky: mientras un fetch responde (score ok o riesgo), la entrada se MANTIENE; N fallos seguidos → nuevo tag (IP nueva) + siguiente URL. Rotación quirúrgica, cero congelamiento.</p>
 
   <label for="checker_max_failures">Caídas consecutivas del checker que DETIENEN todo</label>
   <input type="number" name="checker_max_failures" id="checker_max_failures" value="{{ parsed['checker_max_failures'] }}" min="1" max="1000">

@@ -31,8 +31,10 @@ Flujo, decidido con el usuario:
 
 from __future__ import annotations
 
+import threading
 import urllib.parse
-from typing import Any, Callable, Dict, Optional
+import uuid
+from typing import Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
@@ -132,13 +134,83 @@ def evaluate(ip: str, max_score: float, lookup: Callable[[str], Dict[str, Any]]
             "cached": False, "level": level, "data": data, "error": None}
 
 
-def make_lookup(proxy_urls: list) -> Callable[[str], Dict[str, Any]]:
-    """Arma el callable que consulta ipscore con los proxies GLOBALES.
+class StickyRotationProvider:
+    """Contrato ProxyProvider de ipscore con la semantica del usuario:
+
+    MANTENER el proxy/session que funciona y rotar SOLO tras X fallos
+    CONSECUTIVOS. El rotativo puro hace de cada fetch una ruleta ante
+    Cloudflare (medido: 31 pool_unknown en un job); el sticky la
+    convierte en UN sorteo por vida de la IP pineada — y la lib ipscore
+    reusa la conexion HTTP, asi que la IP estable ve una sesion
+    coherente, no un desconocido por request.
+
+    * URLs con ``{session}`` -> sticky: el tag lo genera y refresca el
+      provider al rotar (DataImpulse ``;sessid.{session}``, NodeMaven
+      ``-sid-chk-{session}``); sin ``{session}`` -> esa entrada queda
+      rotativa pura como siempre.
+    * ``rotate_after`` fallos CONSECUTIVOS (un fetch que responde —
+      score ok O risk — resetea): rotacion QUIRURGICA = nuevo tag (IP
+      pineada nueva) + siguiente URL base (round-robin). Cero
+      congelamiento: el proximo fetch ya sale por la entrada nueva —
+      NoProxyAvailableError desaparece de raiz.
+    """
+
+    def __init__(self, urls: List[str], rotate_after: int = 3):
+        cleaned = [str(u).strip() for u in urls if str(u).strip()]
+        if not cleaned:
+            raise ValueError("sin proxies del checker — configurálos en Ajustes")
+        self._urls = cleaned
+        self._rotate_after = max(1, int(rotate_after))
+        self._index = 0
+        self._tag = uuid.uuid4().hex[:8]
+        self._failures = 0
+        self.rotations = 0
+        self._lock = threading.Lock()  # fillers + worker concurrente
+
+    # -- contrato ProxyProvider (Protocol estructural de ipscore) --
+    def next_proxy(self):
+        from ipscore import ProxyInfo  # lazy: ipscore es dependencia opcional
+        with self._lock:
+            return ProxyInfo(url=self._resolved())
+
+    # -- contrato FailureReporter (opcional del Protocol) --
+    def report_failure(self, proxy) -> None:
+        with self._lock:
+            self._failures += 1
+            if self._failures >= self._rotate_after:
+                self._rotate()
+
+    def report_success(self) -> None:
+        """El fetch RESPONDIO (ok o risk): la entrada actual sirve."""
+        with self._lock:
+            self._failures = 0
+
+    # -- internos --
+    def _rotate(self) -> None:
+        self._failures = 0
+        self._tag = uuid.uuid4().hex[:8]
+        self._index = (self._index + 1) % len(self._urls)
+        self.rotations += 1
+
+    def _resolved(self) -> str:
+        return self._urls[self._index].replace("{session}", self._tag)
+
+    @property
+    def current_url(self) -> str:
+        with self._lock:
+            return self._resolved()
+
+
+def make_lookup(proxy_urls: list,
+                rotate_after: int = 3) -> Callable[[str], Dict[str, Any]]:
+    """Arma el callable que consulta ipscore con el provider del usuario.
 
     ``proxy_urls`` viene de la configuracion global (settings.py) —
-    ipscore.me rate-limitea por IP, asi que el checker sale por sus
-    PROPIOS proxies, no por los del bot. Vacia -> allow_direct_fallback
-    (solo pruebas: la salida directa puede acabar rate-limited).
+    ipscore.me rate-limitea por IP, asi que el checker sale por SUS
+    propios proxies, no por los del bot. Semantica StickyRotationProvider:
+    mantiene la entrada que funciona, rota tras ``rotate_after`` fallos
+    consecutivos (setting global ``checker_rotate_after``).
+    Vacia -> allow_direct_fallback (solo pruebas).
     Lazy import: la app y las configs funcionan sin ipscore instalado
     hasta que lanzas un job con ip check activo.
     """
@@ -150,14 +222,18 @@ def make_lookup(proxy_urls: list) -> Callable[[str], Dict[str, Any]]:
             "pip install -e ../IpCheckerApi ({0!r})".format(exc)) from exc
 
     if proxy_urls:
-        provider = StaticProxyProvider([str(u) for u in proxy_urls])
+        provider = StickyRotationProvider(proxy_urls,
+                                          rotate_after=rotate_after)
         checker = IPChecker(proxy_provider=provider)
     else:
         checker = IPChecker(allow_direct_fallback=True)
+        provider = None
 
     def lookup(ip: str) -> Dict[str, Any]:
         try:
             result = checker.check_ip(ip)
+            if provider is not None:
+                provider.report_success()  # respondio: mantener la entrada
             return {"score": float(result.risk_score),
                     "level": str(result.risk_level or ""),
                     "data": result.to_json()}
