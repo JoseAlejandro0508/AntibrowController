@@ -42,7 +42,15 @@
 </div>
 
 <div class="card" style="padding:16px; margin-top:20px;">
-  <h2>Últimas vistas registradas <span class="k">view_log · con la huella completa de cada simulación</span></h2>
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+    <h2 style="margin:0;">Últimas vistas registradas <span class="k">view_log · con la huella completa</span></h2>
+    <label style="display:inline-flex; align-items:center; gap:8px; margin:0;">
+      <span class="muted" style="font-family:var(--font-mono); font-size:11px; letter-spacing:0.1em;">MOSTRAR</span>
+      <input type="number" id="viewsLimit" value="10" min="1" max="100"
+             style="width:64px; min-height:36px; text-align:center;">
+      <span class="muted" style="font-family:var(--font-mono); font-size:11px;">últimas</span>
+    </label>
+  </div>
   <div style="overflow-x:auto;">
   <table id="viewsTable" class="reflow">
     <thead>

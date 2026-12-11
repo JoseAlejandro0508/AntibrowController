@@ -63,16 +63,30 @@ def test_endpoint_views_devuelve_la_huella_parseada(client):
             "INSERT INTO job (config_id, author_id) VALUES (?, 1)",
             (config_id,))
         job_id = int(cursor.lastrowid)
-        conn.execute(
-            "INSERT INTO view_log (job_id, config_id, domain, ip, country,"
-            " ua, profile, environment, fingerprint)"
-            " VALUES (?, ?, 'a.com', '1.2.3.4', 'us', 'ua', 'p', 'env', ?)",
-            (job_id, config_id,
-             json.dumps(fingerprint_of(IDENTITY))))
+        for i in range(15):  # registro extenso: la vida real del usuario
+            conn.execute(
+                "INSERT INTO view_log (job_id, config_id, domain, ip,"
+                " country, ua, profile, environment, fingerprint)"
+                " VALUES (?, ?, 'a.com', ?, 'us', 'ua', 'p', 'env', ?)",
+                (job_id, config_id, "1.2.3.{0}".format(i),
+                 json.dumps(fingerprint_of(IDENTITY))))
 
+    # default 10: ni el registro mas extenso ahoga la pantalla
     r = client.get("/api/job/{0}/views".format(job_id))
+    assert len(r.get_json()["views"]) == 10
+    # ?limit=5 configurable
+    r = client.get("/api/job/{0}/views?limit=5".format(job_id))
     views = r.get_json()["views"]
-    assert len(views) == 1
+    assert len(views) == 5
+    # las ULTIMAS primero (mas reciente arriba)
+    assert views[0]["ip"] == "1.2.3.14"
+    assert views[4]["ip"] == "1.2.3.10"
+    # clamp: limit loco no revienta
+    r = client.get("/api/job/{0}/views?limit=9999".format(job_id))
+    assert len(r.get_json()["views"]) == 15  # hay 15: trae todas (<=100)
+    r = client.get("/api/job/{0}/views?limit=0".format(job_id))
+    assert len(r.get_json()["views"]) == 10  # invalido -> default
+
     fp = views[0]["fingerprint"]
     assert isinstance(fp, dict)           # parseado, no string crudo
     assert fp["model"] == "SM-A155F"

@@ -163,7 +163,29 @@ function initJobPolling() {
     box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 
   const refreshViews = async () => {
-    const res = await fetch("/api/job/" + jobId + "/views");
+    // X ultimas: configurable en el input (#viewsLimit), guardado en
+    // localStorage — 10 filas al tick es liviano; 100 ahogaba el DOM
+    const limitInput = document.getElementById("viewsLimit");
+    let limit = 10;
+    try {
+      limit = parseInt(localStorage.getItem("antibrow_views_limit"), 10) || 10;
+    } catch (e) { /* sin storage: default */ }
+    limit = Math.max(1, Math.min(100, limit));
+    if (limitInput) {
+      limitInput.value = String(limit);
+      if (!limitInput.dataset.bound) {
+        limitInput.dataset.bound = "1";
+        limitInput.addEventListener("change", () => {
+          const v = Math.max(1, Math.min(100,
+            parseInt(limitInput.value, 10) || 10));
+          limitInput.value = String(v);
+          try { localStorage.setItem("antibrow_views_limit", String(v)); }
+          catch (e) { /* sin storage: vive la sesion */ }
+          refreshViews();
+        });
+      }
+    }
+    const res = await fetch("/api/job/" + jobId + "/views?limit=" + limit);
     const data = await res.json();
     const table = document.getElementById("viewsTable");
     table.querySelectorAll("tbody tr").forEach((r) => r.remove());

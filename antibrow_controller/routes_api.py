@@ -117,12 +117,16 @@ def job_events(job_id: int):
 @login_required
 def job_views(job_id: int):
     _own_job(job_id)
+    # X ultimas vistas: configurable desde el panel (input de la tabla)
+    # — default 10 para no ahogar el DOM en registros extensos
+    limit = request.args.get("limit", 10, type=int) or 10
+    limit = max(1, min(100, limit))
     with db() as conn:
         rows = conn.execute(
             "SELECT domain, ip, country, ua, profile, environment,"
             " fingerprint, created"
             " FROM view_log WHERE job_id = ?"
-            " ORDER BY id DESC LIMIT 100", (job_id,)).fetchall()
+            " ORDER BY id DESC LIMIT ?", (job_id, limit)).fetchall()
     import json as _json
     views = []
     for row in rows:
