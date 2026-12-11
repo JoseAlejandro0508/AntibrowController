@@ -47,6 +47,8 @@ MIGRATIONS = [
     ("config", "pool_enabled", "INTEGER NOT NULL DEFAULT 0"),
     ("config", "pool_threads", "INTEGER NOT NULL DEFAULT 2"),
     ("config", "pool_consume", "INTEGER NOT NULL DEFAULT 0"),
+    # v0.8 — huella completa por vista (Ley: ALTER, nunca borrar)
+    ("view_log", "fingerprint", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

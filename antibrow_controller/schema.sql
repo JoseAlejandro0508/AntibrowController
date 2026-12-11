@@ -129,6 +129,9 @@ CREATE TABLE IF NOT EXISTS view_log (
   ua TEXT NOT NULL,
   profile TEXT NOT NULL,
   environment TEXT NOT NULL,
+  fingerprint TEXT NOT NULL DEFAULT '',  -- JSON: la huella COMPLETA de
+                                         -- esa simulacion (modelo, cores,
+                                         -- RAM, pantalla, build, ua...)
   created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_viewlog_ip ON view_log(ip, domain, created);

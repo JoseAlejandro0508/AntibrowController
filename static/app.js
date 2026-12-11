@@ -166,17 +166,38 @@ function initJobPolling() {
     const res = await fetch("/api/job/" + jobId + "/views");
     const data = await res.json();
     const table = document.getElementById("viewsTable");
-    table.querySelectorAll("tr:not(:first-child)").forEach((r) => r.remove());
+    table.querySelectorAll("tbody tr").forEach((r) => r.remove());
     (data.views || []).forEach((v) => {
       const tr = document.createElement("tr");
       const ts = (v.created || "").replace("T", " ").slice(0, 19);
+      const fp = v.fingerprint || {};
+      const fpRows = [
+        ["modelo", fp.model || fp.name || "?"],
+        ["teléfono", (fp.brand || "") + " " + (fp.name || "")],
+        ["android", fp.android || "?"],
+        ["build", fp.build || "?"],
+        ["pantalla", fp.screen ? fp.screen.join("×") + " @" + (fp.dpr || "?") : "?"],
+        ["cores", fp.cores || "?"],
+        ["RAM", fp.deviceMemory ? fp.deviceMemory + " GB" : "?"],
+        ["SoC", fp.soc || "?"],
+        ["GPU", fp.gpu || "?"],
+        ["UA modo", fp.uaMode || "?"],
+        ["entorno", fp.environment || "?"],
+        ["UA", fp.ua || v.ua || "?"],
+      ].map(([k, val]) =>
+        "<tr><td class='muted' style='padding:2px 8px'>" + k +
+        "</td><td style='padding:2px 8px'>" + val + "</td></tr>"
+      ).join("");
       tr.innerHTML =
         "<td class='mono muted'>" + ts + "</td>" +
         "<td class='mono'>" + v.ip + "</td>" +
         "<td class='mono'>" + v.country + "</td>" +
         "<td class='muted'>" + v.environment + "</td>" +
         "<td class='mono muted'>" + v.domain + "</td>" +
-        "<td class='mono muted'>" + v.profile + "</td>";
+        "<td class='mono muted'>" + v.profile + "</td>" +
+        "<td><details><summary class='muted' style='cursor:pointer'>huella</summary>" +
+        "<table style='min-width:260px; font-size:11.5px'>" + fpRows + "</table>" +
+        "</details></td>";
       table.appendChild(tr);
     });
   };
@@ -217,9 +238,12 @@ function initJobPolling() {
       }
       const rc = document.getElementById("rxCount");
       if (rc) rc.textContent = (data.views || 0) + " vistas";
+      // la tabla de vistas respira EN VIVO: cada tick trae la ultima
+      // hojita registrada (antes solo se refrescaba al TERMINAR el job
+      // — la ultima vista quedaba invisible durante la corrida)
+      refreshViews();
       if (data.running === false) {
         running = false;
-        refreshViews();
       }
     } catch (err) { /* red teniendo un mal momento: reintenta igual */ }
     if (running) setTimeout(tick, 1500);

@@ -52,6 +52,29 @@ def _checker_backoff(failures: int) -> float:
     return min(30.0, 5.0 * max(1, int(failures)))
 
 
+FINGERPRINT_KEYS = (
+    "model", "name", "brand", "soc", "gpu", "android", "build",
+    "screen", "dpr", "deviceMemory", "cores", "ua", "uaMode",
+    "environment",
+)
+
+
+def fingerprint_of(identity: Dict[str, Any]) -> Dict[str, Any]:
+    """La huella COMPLETA de la simulacion (lo que el sitio vio).
+
+    Del identity del handle tomamos solo lo fisico/dispositivo: modelo,
+    marca, SoC/GPU, android+build, pantalla+dpr, cores, RAM, el UA con
+    su modo y el entorno de llegada — todo lo que hace a esa vista
+    irrepetible y auditable. Fuera: paths locales y warnings (ruido).
+    """
+    out: Dict[str, Any] = {}
+    for key in FINGERPRINT_KEYS:
+        value = identity.get(key)
+        if value is not None:
+            out[key] = value
+    return out
+
+
 def _sleep(seconds: float, stop: threading.Event, chunk: float = 0.5) -> None:
     """Sleep interrumpible: el stop se nota en <= chunk segundos."""
     deadline = time.monotonic() + max(0.0, seconds)
@@ -927,16 +950,19 @@ class JobRunner:
             # 9. clicks (targets + ads en shadow root)
             self._clicks(handle, worker, page, cfg, rng)
 
-            # 10. registrar la vista valida
+            # 10. registrar la vista valida — con la huella COMPLETA de
+            # la simulacion (modelo/cores/RAM/pantalla/ua: auditables)
             domain = (rotors.domains_of([url]) or [""])[0]
+            import json as _json
             with db() as conn:
                 conn.execute(
                     "INSERT INTO view_log (job_id, config_id, domain, ip,"
-                    " country, ua, profile, environment)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    " country, ua, profile, environment, fingerprint)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (handle.job_id, handle.config_id, domain, ip or "?",
                      country or "?", identity.get("ua") or "",
-                     profile, identity.get("environment", "")))
+                     profile, identity.get("environment", ""),
+                     _json.dumps(fingerprint_of(identity))))
             handle.mark_valid()
             with handle.lock:
                 handle.provider_repeats = 0  # vista valida: el pool da IPs frescas

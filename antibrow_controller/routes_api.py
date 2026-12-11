@@ -119,10 +119,20 @@ def job_views(job_id: int):
     _own_job(job_id)
     with db() as conn:
         rows = conn.execute(
-            "SELECT domain, ip, country, ua, profile, environment, created"
+            "SELECT domain, ip, country, ua, profile, environment,"
+            " fingerprint, created"
             " FROM view_log WHERE job_id = ?"
             " ORDER BY id DESC LIMIT 100", (job_id,)).fetchall()
-    return jsonify({"views": [dict(row) for row in rows]})
+    import json as _json
+    views = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["fingerprint"] = _json.loads(item.get("fingerprint") or "{}")
+        except ValueError:
+            item["fingerprint"] = {}
+        views.append(item)
+    return jsonify({"views": views})
 
 
 # ----------------------------------------------------------------------
