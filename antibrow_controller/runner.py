@@ -39,6 +39,19 @@ ATTEMPTS_FACTOR = 3
 ATTEMPTS_PAD = 20
 
 
+def _checker_backoff(failures: int) -> float:
+    """Backoff creciente tras caidas CONSECUTIVAS del checker.
+
+    La leccion medida (job #5): con reintentos instantaneos, 10 caidas
+    caben dentro de UNA ventana de cooldown de 60s -> el job se mata
+    solo. Con este ritmo, superar las N vidas exige minutos de caida
+    REAL sostenida: la ventana se atraviesa (el cooldown expira, el
+    checker vuelve, el contador se resetea) y el fail-closed queda
+    intacto — mientras espera, no se lanza nada.
+    """
+    return min(30.0, 5.0 * max(1, int(failures)))
+
+
 def _sleep(seconds: float, stop: threading.Event, chunk: float = 0.5) -> None:
     """Sleep interrumpible: el stop se nota en <= chunk segundos."""
     deadline = time.monotonic() + max(0.0, seconds)
@@ -385,10 +398,15 @@ class JobRunner:
                     break
             # pausa anti-detect SOLO tras vistas completas: los skips
             # (riesgo, repetida, checker) reintentan INMEDIATO — pedido
-            # explicito: minimizar el tiempo hasta la IP aceptada
+            # explicito: minimizar el tiempo hasta la IP aceptada.
+            # EXCEPCION: caidas del CHECKER (cooldown/timeout) merecen
+            # paciencia — backoff creciente que atraviesa la ventana
+            # sin quemar las N vidas consecutivas en 60s (leccion job #5)
             if outcome == "ok":
                 _sleep(handle.behaviour["pause"] * (0.5 + rng.random()),
                        handle.stop)
+            elif outcome == "skip_checker":
+                _sleep(_checker_backoff(handle.checker_failures), handle.stop)
         self._worker_exit(handle, worker)
 
     def _register_checker_failure(self, handle: _JobHandle) -> bool:
@@ -449,13 +467,27 @@ class JobRunner:
     # pool de checkers: llenar el banco (sesiones pre-aprobadas)
     # ------------------------------------------------------------------
     def _pool_filler(self, handle: _JobHandle, name: str) -> None:
-        """Hilo llenador: sesion -> probe -> gate -> banco."""
+        """Hilo llenador: sesion -> probe -> gate -> banco.
+
+        Backoff propio tras caidas del checker (la leccion del job #6:
+        sin el, el llenador cicla en vano quemando probes del gateway
+        del bot mientras el checker esta en su ventana de cooldown).
+        """
         rng = random.Random()
         fills = 0
+        checker_wait = 0.0
         while not handle.stop.is_set():
             try:
-                self._fill_one(handle, name, rng)
+                outcome = self._fill_one(handle, name, rng)
                 fills += 1
+                if outcome == "unknown":
+                    # el detalle del error ya lo logueo _fill_one
+                    # (pool_unknown); aca solo el backoff creciente
+                    checker_wait = min(30.0, (checker_wait or 5.0) + 5.0)
+                    _sleep(checker_wait, handle.stop)
+                    continue
+                # checker sano (o descarte propio del pool): ritmo normal
+                checker_wait = 0.0
                 if fills % 10 == 0:
                     # purga periodica: vencidas -> expired (nunca se
                     # borran — la sesion muere, el conocimiento queda)
@@ -471,19 +503,18 @@ class JobRunner:
             # gap corto e interrumpible entre llenados (el probe ya da
             # ~2-8s de ritmo natural)
             _sleep(1.0, handle.stop)
-        log_event(handle.job_id, name, kind="pool_exit",
-                  detail="llenador terminado")
+        self._worker_exit(handle, name)
 
     def _fill_one(self, handle: _JobHandle, name: str,
-                  rng: random.Random) -> None:
-        """Un llenado: ruleta de paises del perfil + proveedor activo.
+                  rng: random.Random) -> str:
+        """Un llenado. Devuelve el resultado para el backoff del filler:
 
-        Reglas del usuario:
-        * sin IPs repetidas: la IP no debe estar en el banco NI haber
-          generado vista dentro de la ventana (ip_reuse_days);
-        * INTEGRIDAD: si el cheque falla, NADA se almacena — el banco
-          contiene solo informacion real y verificada, siempre;
-        * riesgo: no va al banco (queda en ip_cache como conocimiento).
+        'filled'  -> sesion encolada
+        'repeat'  -> ip repetida descartada (regla anti-repetida)
+        'risk'    -> gate rechazo (conocimiento en ip_cache)
+        'noprobe' -> probe caido (nada que hacer esta vuelta)
+        'unknown' -> EL CHECKER fallo — LEY: nada se almacena; el
+                     caller hace backoff para no ciclar en vano
         """
         cfg = handle.behaviour
         countries = cfg["countries"]
@@ -491,12 +522,12 @@ class JobRunner:
         provider = cfg["providers"][handle.provider_index]
         proxy_url = provider["proxy"]
         if "{session}" not in proxy_url:
-            return  # sin sticky no hay banco (validado en launch)
+            return "noprobe"
         sid = uuid.uuid4().hex[:12]
         probe_url = mapping.resolve_session_proxy(proxy_url, country, sid)
         ip = ipcheck.probe_exit_ip(probe_url, cfg["ip_endpoint"])
         if not ip:
-            return  # proxy/probe caido: nada que llenar (sin spam de log)
+            return "noprobe"  # proxy/probe caido: nada que llenar
 
         # anti-repetida al llenar: banco + view_log dentro de la ventana
         if session_pool.ip_is_recent_anywhere(ip, cfg["ip_reuse_days"]):
@@ -504,16 +535,22 @@ class JobRunner:
                       ip=ip, country=country or "",
                       detail="ip repetida en {0} dias — sesion NO "
                              "almacenada".format(cfg["ip_reuse_days"]))
-            return
+            return "repeat"
 
         result = ipcheck.evaluate(ip, cfg["ip_check_max_score"],
                                   handle.ip_lookup)
         if result["verdict"] == "risk":
-            return  # conocimiento en ip_cache; al banco no entra
+            return "risk"  # conocimiento en ip_cache; al banco no entra
         if result["verdict"] == "unknown":
             # LEY: cheque fallado -> NADA se almacena (ni sesion ni
-            # score basura): el banco dice solo la verdad
-            return
+            # score basura): el banco dice solo la verdad. Antes este
+            # retorno era SILENCIOSO — la leccion del job #6: las
+            # ventanas de cooldown del checker quedaban invisibles.
+            log_event(handle.job_id, name, level="warn",
+                      kind="pool_unknown", ip=ip, country=country or "",
+                      detail="checker fallo — sesion descartada, NADA "
+                             "almacenado: {0}".format(result["error"]))
+            return "unknown"
         # score ok -> sesion pre-aprobada a la cola
         session_pool.put_session(handle.config_id, provider["label"],
                                  country or "", sid, ip, result["score"])
@@ -522,12 +559,21 @@ class JobRunner:
                   country=country or "",
                   detail="sesion encolada (score {0}, sid {1}…)".format(
                       result["score"], sid[:6]))
+        return "filled"
 
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:
+        """Salida unificada de worker O filler — el ULTIMO hilo vivo
+        (de cualquier tipo) cierra el job. Bug medido en el job #6:
+        los fillers no cerraban, y si morian ultimos el job quedaba
+        'stopping' colgado eternamente."""
+        is_filler = worker.startswith("p")
+        kind = "pool_exit" if is_filler else "worker_exit"
+        label = "llenador" if is_filler else "worker"
         with handle.lock:
-            alive = sum(1 for t in handle.threads if t.is_alive() and t is not threading.current_thread())
-        log_event(handle.job_id, worker, kind="worker_exit",
-                  detail="worker terminado ({0} vivos)".format(alive))
+            alive = sum(1 for t in handle.threads
+                        if t.is_alive() and t is not threading.current_thread())
+        log_event(handle.job_id, worker, kind=kind,
+                  detail="{0} terminado ({1} vivos)".format(label, alive))
         if alive > 0:
             return
         # el ultimo que apaga la luz cierra el job
@@ -681,7 +727,7 @@ class JobRunner:
                         self._gate_unknown_skip(
                             handle, worker, country, pre_ip,
                             result, "pre-check")
-                        return "skip"
+                        return "skip_checker"
                     self._gate_score_ok(
                         handle, worker, country, pre_ip,
                         result, threshold, "pre-check")
@@ -745,6 +791,21 @@ class JobRunner:
                           country=country or "",
                           detail="ip cambio tras el pre-check "
                                  "({0} -> {1})".format(pre_ip, real_ip))
+                # la pre-aprobada murio: el gateway asigno otra. Primero
+                # el descarte GRATIS (medido en job #5: la misma IP
+                # repetida evaluada dos veces pudiendo salir gratis),
+                # recien despues el scrape del checker si hace falta.
+                if not self._ip_is_fresh(handle, real_ip, cfg["domains"],
+                                         cfg["ip_reuse_days"]):
+                    handle.mark_skip()
+                    self._register_provider_repeat(handle)
+                    log_event(handle.job_id, worker, level="skip",
+                              kind="ip_skip", ip=real_ip,
+                              country=country or "",
+                              detail="mismatch con ip YA USADA ({0} dias) —"
+                                     " descartada gratis, sin gasto del"
+                                     " checker".format(cfg["ip_reuse_days"]))
+                    return "skip"
                 if cfg["ip_check_enabled"]:
                     result = ipcheck.evaluate(
                         real_ip, threshold, handle.ip_lookup)
@@ -757,7 +818,7 @@ class JobRunner:
                         self._gate_unknown_skip(
                             handle, worker, country, real_ip,
                             result, "mismatch in-situ")
-                        return "skip"
+                        return "skip_checker"
                     self._gate_score_ok(
                         handle, worker, country, real_ip,
                         result, threshold, "mismatch reevaluada")
@@ -780,7 +841,7 @@ class JobRunner:
                     self._gate_unknown_skip(
                         handle, worker, country, real_ip,
                         result, "post-launch")
-                    return "skip"
+                    return "skip_checker"
                 self._gate_score_ok(
                     handle, worker, country, real_ip,
                     result, threshold, "post-launch")
