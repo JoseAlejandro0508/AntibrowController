@@ -31,7 +31,11 @@
 <div class="logbox-wrap">
   <div class="logbox-head">
     <span class="rx {{ '' if stats['running'] else 'off' }}" id="rxState">{{ 'receiving' if stats['running'] else 'cerrado' }}</span>
-    <span>log de eventos — append only</span>
+    <span id="feedTabs" style="display:inline-flex; gap:4px;">
+      <button class="btn small primary" data-feed="all">todos</button>
+      <button class="btn small ghost" data-feed="views">vistas</button>
+      <button class="btn small ghost" data-feed="pool">pool checkers</button>
+    </span>
     <span class="meta" id="rxCount">{{ stats['views'] }} vistas</span>
   </div>
   <div class="logbox" id="logbox" data-job="{{ job['id'] }}"></div>

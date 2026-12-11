@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+{% from 'stats_helpers.html' import bytes_fmt %}
+{% block title %}Cola del pool · {{ config['name'] }} · antibrow·controller{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{{ config['name'] }} — cola del banco</h1>
+    <p class="sub">sesiones pre-aprobadas disponibles · FIFO por antigüedad · en vivo</p>
+  </div>
+  <div class="actions">
+    {% if live %}<a class="btn" href="{{ url_for('web.job_view', job_id=live) }}">Job en vivo →</a>{% endif %}
+    <a class="btn ghost" href="{{ url_for('web.dashboard') }}">← Panel</a>
+  </div>
+</div>
+
+<section class="readout">
+  <div class="cell"><span class="lbl">Disponibles (queued)</span><span class="val ok" id="stQueued">{{ snap['by_status'].get('queued', 0) }}</span></div>
+  <div class="cell"><span class="lbl">Consumidas (used)</span><span class="val" id="stUsed">{{ snap['by_status'].get('used', 0) }}</span></div>
+  <div class="cell"><span class="lbl">Vencidas (expired)</span><span class="val warn" id="stExpired">{{ snap['by_status'].get('expired', 0) }}</span></div>
+  <div class="cell"><span class="lbl">Job activo</span><span class="val dim">{{ '● corriendo' if live else '— parado' }}</span></div>
+</section>
+
+<div class="card">
+  <h2>Cola disponible <span class="k">orden FIFO — la más vieja se toma primero</span></h2>
+  <div style="overflow-x:auto;">
+  <table class="reflow" id="queuedTable">
+    <thead>
+    <tr><th>#</th><th>IP</th><th>Score</th><th>País</th><th>Proveedor</th><th>Encolada</th><th>sid</th></tr>
+    </thead>
+    <tbody>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Historial cercano <span class="k">usadas y vencidas recientes</span></h2>
+  <div style="overflow-x:auto;">
+  <table class="reflow" id="recentTable">
+    <thead>
+    <tr><th>Estado</th><th>IP</th><th>Score</th><th>País</th><th>Proveedor</th><th>Consumida/Expiró</th></tr>
+    </thead>
+    <tbody>
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>initPoolQueue({{ config['id'] }});</script>{% endblock %}

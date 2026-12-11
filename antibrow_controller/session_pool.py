@@ -121,6 +121,34 @@ def counts(config_id: int) -> Dict[str, Any]:
     return {"by_status": by_status, "queued_by_provider_country": by_country}
 
 
+def snapshot(config_id: int) -> Dict[str, Any]:
+    """Vista viva de la cola para la pagina del pool.
+
+    * queued: las sesiones DISPONIBLES en orden FIFO (la mas vieja
+      primero — exactamente como las toma el worker)
+    * recent: las ultimas usadas/expiradas (la historia cercana)
+    """
+    with db() as conn:
+        counts_rows = conn.execute(
+            "SELECT status, COUNT(*) c FROM session_pool"
+            " WHERE config_id = ? GROUP BY status", (config_id,)).fetchall()
+        by_status = {row["status"]: row["c"] for row in counts_rows}
+        queued = conn.execute(
+            "SELECT sid, ip, score, provider, country, created"
+            " FROM session_pool WHERE config_id = ? AND status = 'queued'"
+            " ORDER BY created ASC LIMIT 60", (config_id,)).fetchall()
+        recent = conn.execute(
+            "SELECT sid, ip, score, provider, country, status,"
+            " used_at, created FROM session_pool"
+            " WHERE config_id = ? AND status IN ('used', 'expired')"
+            " ORDER BY id DESC LIMIT 25", (config_id,)).fetchall()
+    return {
+        "by_status": by_status,
+        "queued": [dict(row) for row in queued],
+        "recent": [dict(row) for row in recent],
+    }
+
+
 def provider_ttls_from_settings() -> Dict[str, int]:
     """Settings -> {host: minutos} con defaults verificados."""
     from . import settings as gs
@@ -148,6 +176,6 @@ def provider_ttls_from_settings() -> Dict[str, int]:
 
 __all__ = [
     "DEFAULT_PROVIDER_TTLS", "take_session", "put_session",
-    "ip_is_recent_anywhere", "purge_expired", "counts",
+    "ip_is_recent_anywhere", "purge_expired", "counts", "snapshot",
     "provider_ttls_from_settings",
 ]

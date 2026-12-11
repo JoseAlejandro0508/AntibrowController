@@ -194,25 +194,25 @@ class StickyRotationProvider:
     def report_failure(self, proxy) -> None:
         with self._lock:
             self._failures += 1
-            if self._failures >= self._rotate_after:
-                self._rotate()
+            rotate_now = self._failures >= self._rotate_after
+            if rotate_now:
+                # rotacion bajo lock (estado consistente)...
+                self._failures = 0
+                self._tag = uuid.uuid4().hex[:8]
+                self._index = (self._index + 1) % len(self._urls)
+                self.rotations += 1
+        if rotate_now and self._on_rotate is not None:
+            # ...y el callback FUERA del lock: el logger de make_lookup
+            # lee current_url (mismo lock) — adentro seria deadlock
+            try:
+                self._on_rotate()
+            except Exception:
+                pass  # el swap de session es best-effort: la rotacion sigue
 
     def report_success(self) -> None:
         """El fetch RESPONDIO (ok o risk): la entrada actual sirve."""
         with self._lock:
             self._failures = 0
-
-    # -- internos --
-    def _rotate(self) -> None:
-        self._failures = 0
-        self._tag = uuid.uuid4().hex[:8]
-        self._index = (self._index + 1) % len(self._urls)
-        self.rotations += 1
-        if self._on_rotate is not None:
-            try:
-                self._on_rotate()
-            except Exception:
-                pass  # el swap de session es best-effort: la rotacion sigue
 
     def _resolved(self) -> str:
         return self._urls[self._index].replace("{session}", self._tag)
@@ -223,8 +223,9 @@ class StickyRotationProvider:
             return self._resolved()
 
 
-def make_lookup(proxy_urls: list,
-                rotate_after: int = 3) -> Callable[[str], Dict[str, Any]]:
+def make_lookup(proxy_urls: list, rotate_after: int = 3,
+                on_rotation: Optional[Callable[[str, str], None]] = None
+                ) -> Callable[[str], Dict[str, Any]]:
     """Arma el callable que consulta ipscore con el provider del usuario.
 
     ``proxy_urls`` viene de la configuracion global (settings.py) —
@@ -232,6 +233,8 @@ def make_lookup(proxy_urls: list,
     propios proxies, no por los del bot. Semantica StickyRotationProvider:
     mantiene la entrada que funciona, rota tras ``rotate_after`` fallos
     consecutivos (setting global ``checker_rotate_after``).
+    ``on_rotation(new_url, why)`` — callback OPCIONAL que se invoca tras
+    cada rotacion (lo usa launch para el evento checker_rotate del log).
     Vacia -> allow_direct_fallback (solo pruebas).
     Lazy import: la app y las configs funcionan sin ipscore instalado
     hasta que lanzas un job con ip check activo.
@@ -255,6 +258,12 @@ def make_lookup(proxy_urls: list,
         def _swap_session() -> None:
             session.close()  # mata el pool: el proximo tunel = IP nueva
             checker._session = _requests.Session()
+            if on_rotation is not None:
+                # current_url lee el lock del provider — seguro: este
+                # callback corre FUERA de el (ver report_failure)
+                on_rotation(provider.current_url,
+                            "fallo el fetch {0} veces seguidas".format(
+                                provider._rotate_after))
 
         provider.set_on_rotate(_swap_session)
     else:

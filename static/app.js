@@ -121,7 +121,7 @@ function initProviderRows() {
 }
 
 // ---------------------------------------------------------------------
-// job: polling incremental
+// job: polling incremental (con feeds: todos / vistas / pool checkers)
 // ---------------------------------------------------------------------
 function initJobPolling() {
   const box = document.getElementById("logbox");
@@ -129,6 +129,20 @@ function initJobPolling() {
   const jobId = box.dataset.job;
   let cursor = 0;
   let running = true;
+  let feed = "all";
+
+  const tabs = document.querySelectorAll("#feedTabs [data-feed]");
+  tabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      feed = btn.dataset.feed;
+      tabs.forEach((b) => {
+        b.className = "btn small " + (b === btn ? "primary" : "ghost");
+      });
+      box.innerHTML = "";   // feed nuevo: log desde cero
+      cursor = 0;
+      tick();               // refresco inmediato
+    });
+  });
 
   const line = (ev) => {
     const div = document.createElement("div");
@@ -170,7 +184,8 @@ function initJobPolling() {
   const tick = async () => {
     try {
       const res = await fetch(
-        "/api/job/" + jobId + "/events?after=" + cursor);
+        "/api/job/" + jobId + "/events?after=" + cursor +
+        "&feed=" + feed);
       const data = await res.json();
       const stick = atBottom();
       (data.events || []).forEach((ev) => {
@@ -209,6 +224,53 @@ function initJobPolling() {
     } catch (err) { /* red teniendo un mal momento: reintenta igual */ }
     if (running) setTimeout(tick, 1500);
     else setTimeout(refreshViews, 800);
+  };
+
+  tick();
+}
+
+// ---------------------------------------------------------------------
+// cola del pool: en vivo (readout + tablas FIFO + historial)
+// ---------------------------------------------------------------------
+function initPoolQueue(configId) {
+  const stQueued = document.getElementById("stQueued");
+  if (!stQueued) return;
+
+  const row = (cells, klass) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = cells.map(
+      (c) => "<td class='" + (klass || "mono") + "'>" + c + "</td>"
+    ).join("");
+    return tr;
+  };
+
+  const fillTable = (tableId, rows, renderer) => {
+    const table = document.getElementById(tableId);
+    if (!table) return;
+    table.querySelectorAll("tbody tr").forEach((r) => r.remove());
+    const tbody = table.querySelector("tbody") || table;
+    rows.forEach((r, i) => tbody.appendChild(renderer(r, i + 1)));
+  };
+
+  const ts = (raw) => (raw || "").replace("T", " ").slice(0, 19);
+
+  const tick = async () => {
+    try {
+      const res = await fetch("/api/config/" + configId + "/pool");
+      const data = await res.json();
+      stQueued.textContent = (data.by_status || {}).queued || 0;
+      document.getElementById("stUsed").textContent =
+        (data.by_status || {}).used || 0;
+      document.getElementById("stExpired").textContent =
+        (data.by_status || {}).expired || 0;
+      fillTable("queuedTable", data.queued || [], (r, i) => row(
+        [i, r.ip, r.score, r.country || "-", r.provider, ts(r.created),
+         (r.sid || "").slice(0, 8) + "…"]));
+      fillTable("recentTable", data.recent || [], (r) => row(
+        [r.status, r.ip, r.score, r.country || "-", r.provider,
+         ts(r.used_at || r.created)]));
+    } catch (err) { /* reintenta */ }
+    setTimeout(tick, 2000);
   };
 
   tick();

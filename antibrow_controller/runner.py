@@ -290,7 +290,12 @@ class JobRunner:
         if params["ip_check_enabled"]:
             handle.ip_lookup = ipcheck.make_lookup(
                 global_settings["checker_proxies"],
-                rotate_after=int(global_settings.get("checker_rotate_after", 3)))
+                rotate_after=int(global_settings.get("checker_rotate_after", 3)),
+                on_rotation=lambda new_url, why: log_event(
+                    # closure: job_id se setea tras el INSERT (deferido)
+                    handle.job_id, level="warn", kind="checker_rotate",
+                    detail="checker rotado tras {0} — nueva entrada:"
+                           " {1}".format(why, new_url[:80])))
 
         # solo first-party: guard del nucleo (ver mapping.make_solo_first_party).
         # Parties = hosts de las URLs del perfil (first-party por
@@ -541,6 +546,13 @@ class JobRunner:
         result = ipcheck.evaluate(ip, cfg["ip_check_max_score"],
                                   handle.ip_lookup)
         if result["verdict"] == "risk":
+            # visible en el feed del pool: el gate rechazo esta IP
+            log_event(handle.job_id, name, level="skip", kind="pool_risk",
+                      ip=ip, country=country or "",
+                      detail="score {0} > umbral {1} — NO encolada"
+                             " (guardada como riesgo en la base)".format(
+                                 result["score"],
+                                 cfg["ip_check_max_score"]))
             return "risk"  # conocimiento en ip_cache; al banco no entra
         if result["verdict"] == "unknown":
             # LEY: cheque fallado -> NADA se almacena (ni sesion ni

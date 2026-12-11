@@ -79,6 +79,7 @@
         </form>
         {% endif %}
         <a class="btn small icon" title="estadísticas del perfil" href="{{ url_for('web.config_stats', config_id=c['id']) }}">📊</a>
+        <a class="btn small icon" title="cola del banco de sesiones" href="{{ url_for('web.config_pool', config_id=c['id']) }}">🧲</a>
         <a class="btn small ghost" href="{{ url_for('web.config_edit', config_id=c['id']) }}">Editar</a>
         <form method="post" action="{{ url_for('web.config_duplicate', config_id=c['id']) }}">
           <button class="btn small ghost" type="submit">Duplicar</button>

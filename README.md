@@ -195,6 +195,17 @@ fetch una ruleta ante Cloudflare (31 `pool_unknown` en un job); el
 sticky la convierte en un sorteo por vida de la IP, y un fetch que
 responde (score ok o riesgo) **mantiene** la entrada. Sin `{session}`
 la entrada queda rotativa pura como siempre.
+
+### 📺 Logs separados + cola del banco en vivo
+
+En la vista del job, **tabs de feed**: `todos` / `vistas` (workers) /
+`pool checkers` — cada chequeo con su resultado: `pool_fill` (score
+válido → encolada), `pool_risk` (score alto → NO encolada),
+`pool_repeat` (repetida), `pool_unknown` (cheque falló, nada se
+almacena), `checker_rotate` (rotación del checker), `pool_take`
+(consumo FIFO). Y la página **🧲 Cola** por perfil (dashboard): el
+estado del banco en vivo — readout (disponibles/consumidas/vencidas)
++ la cola en orden FIFO + historial cercano, refrescada cada 2s.
 - Con el check **DESACTIVADO** → ni consulta ni cache: el paso se
   salta por completo y el flujo es el clásico.
 

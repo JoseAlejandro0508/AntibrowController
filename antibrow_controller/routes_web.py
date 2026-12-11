@@ -24,6 +24,7 @@ from .db import db
 from .mapping import csv_list, parse_countries, script_path
 from .rotors import is_http_url
 from . import settings as global_settings
+from . import session_pool
 from . import stats as stats_mod
 
 bp = Blueprint("web", __name__)
@@ -470,6 +471,16 @@ def config_stats(config_id: int):
         velocity=stats_mod.velocity(config_id),
         per_gb=stats_mod.views_per_gb(total, sum(countries.values())),
         live=current_app.runner.live_job(config_id))
+
+
+@bp.route("/config/<int:config_id>/pool")
+@login_required
+def config_pool(config_id: int):
+    """La cola del banco EN VIVO: sesiones validas disponibles."""
+    row = get_config(config_id, g.user["id"])
+    return render_template("pool.html", config=row,
+                           snap=session_pool.snapshot(config_id),
+                           live=current_app.runner.live_job(config_id))
 
 
 @bp.route("/config/<int:config_id>/unschedule", methods=("POST",))

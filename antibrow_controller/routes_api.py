@@ -26,9 +26,28 @@ from flask import (
 from .auth import login_required
 from .db import db
 from .routes_web import get_config
+from . import session_pool
 from . import stats as stats_mod
 
 bp = Blueprint("api", __name__)
+
+# feeds de log: que mira cada tab de la vista del job.
+# pool = la vida de los checkers (llenado, resultados, rotaciones);
+# views = el flujo de vistas de los workers.
+POOL_KINDS = (
+    "pool_fill", "pool_repeat", "pool_unknown", "pool_risk",
+    "pool_purge", "pool_take", "pool_exit", "pool_error",
+    "checker_rotate", "provider_switch",
+)
+VIEWS_KINDS = (
+    "job_start", "job_end", "stop", "worker_exit",
+    "session_open", "ip_probe", "probe_fail", "ip_score",
+    "ip_verified", "ip_mismatch", "verify_fail", "ip_skip",
+    "ip_risk", "ip_blacklisted", "ip_check_fail", "checker_dead",
+    "page_loaded", "view_ok", "traffic", "script_pre", "script_post",
+    "click", "ads_click", "scroll",
+)
+FEEDS = {"all": None, "pool": POOL_KINDS, "views": VIEWS_KINDS}
 
 
 def _own_job(job_id: int):
@@ -52,12 +71,22 @@ def job_status(job_id: int):
 def job_events(job_id: int):
     _own_job(job_id)
     after = request.args.get("after", 0, type=int) or 0
+    feed = request.args.get("feed", "all")
+    if feed not in FEEDS:
+        feed = "all"
+    kinds = FEEDS[feed]
+    where = "WHERE job_id = ? AND id > ?"
+    params: list = [job_id, after]
+    if kinds is not None:
+        placeholders = ", ".join("?" for _ in kinds)
+        where += " AND kind IN ({0})".format(placeholders)
+        params.extend(kinds)
     with db() as conn:
         rows = conn.execute(
             "SELECT id, worker, ts, level, kind, detail, url, ip, country,"
             " profile, environment, model FROM event"
-            " WHERE job_id = ? AND id > ? ORDER BY id LIMIT 300",
-            (job_id, after)).fetchall()
+            " {0} ORDER BY id LIMIT 300".format(where),
+            params).fetchall()
     events = [
         {
             "id": row["id"],
@@ -113,6 +142,20 @@ def config_stats_json(config_id: int):
         "views_per_gb": stats_mod.views_per_gb(
             stats_mod.traffic_total(config_id),
             sum(stats_mod.views_by_country(config_id).values())),
+        "running": current_app.runner.live_job(config_id) is not None,
+    })
+
+
+@bp.get("/config/<int:config_id>/pool")
+@login_required
+def config_pool_json(config_id: int):
+    """La cola del banco EN VIVO (polling de la pagina del pool)."""
+    get_config(config_id, g.user["id"])
+    snap = session_pool.snapshot(config_id)
+    return jsonify({
+        "by_status": snap["by_status"],
+        "queued": snap["queued"],
+        "recent": snap["recent"],
         "running": current_app.runner.live_job(config_id) is not None,
     })
 
