@@ -188,28 +188,47 @@ function initJobPolling() {
     const res = await fetch("/api/job/" + jobId + "/views?limit=" + limit);
     const data = await res.json();
     const table = document.getElementById("viewsTable");
-    table.querySelectorAll("tbody tr").forEach((r) => r.remove());
+    // BUG medido en vivo: el remove limpiaba el TBODY pero el append
+    // escribia en el TABLE -> las filas quedaban fuera del tbody y se
+    // acumulaban infinito con cada tick. Ahora el tbody es el unico
+    // dueno del ciclo (limpiar y escribir en el MISMO nodo).
+    const tbody = table.querySelector("tbody") || table;
+    tbody.querySelectorAll("tr").forEach((r) => r.remove());
     (data.views || []).forEach((v) => {
       const tr = document.createElement("tr");
       const ts = (v.created || "").replace("T", " ").slice(0, 19);
       const fp = v.fingerprint || {};
-      const fpRows = [
-        ["modelo", fp.model || fp.name || "?"],
-        ["teléfono", (fp.brand || "") + " " + (fp.name || "")],
-        ["android", fp.android || "?"],
-        ["build", fp.build || "?"],
-        ["pantalla", fp.screen ? fp.screen.join("×") + " @" + (fp.dpr || "?") : "?"],
-        ["cores", fp.cores || "?"],
-        ["RAM", fp.deviceMemory ? fp.deviceMemory + " GB" : "?"],
-        ["SoC", fp.soc || "?"],
-        ["GPU", fp.gpu || "?"],
-        ["UA modo", fp.uaMode || "?"],
-        ["entorno", fp.environment || "?"],
-        ["UA", fp.ua || v.ua || "?"],
-      ].map(([k, val]) =>
-        "<tr><td class='muted' style='padding:2px 8px'>" + k +
-        "</td><td style='padding:2px 8px'>" + val + "</td></tr>"
-      ).join("");
+      const hasFp = fp.model || fp.ua || fp.cores;
+      let fpCell;
+      if (!hasFp) {
+        // vista registrada ANTES de v0.8: la huella no existia como
+        // columna — decircelo claro en vez de una tabla de '?'
+        fpCell =
+          "<span class='muted' style='font-size:11.5px'>— registrada antes" +
+          " de v0.8 (sin huella persistida)</span>";
+      } else {
+        const fpRows = [
+          ["modelo", fp.model || fp.name || "?"],
+          ["teléfono", (fp.brand || "") + " " + (fp.name || "")],
+          ["android", fp.android || "?"],
+          ["build", fp.build || "?"],
+          ["pantalla", fp.screen ? fp.screen.join("×") + " @" + (fp.dpr || "?") : "?"],
+          ["cores", fp.cores || "?"],
+          ["RAM", fp.deviceMemory ? fp.deviceMemory + " GB" : "?"],
+          ["SoC", fp.soc || "?"],
+          ["GPU", fp.gpu || "?"],
+          ["UA modo", fp.uaMode || "?"],
+          ["entorno", fp.environment || "?"],
+          ["UA", fp.ua || v.ua || "?"],
+        ].map(([k, val]) =>
+          "<tr><td class='muted' style='padding:2px 8px'>" + k +
+          "</td><td style='padding:2px 8px'>" + val + "</td></tr>"
+        ).join("");
+        fpCell =
+          "<details><summary class='muted' style='cursor:pointer'>huella</summary>" +
+          "<table style='min-width:260px; font-size:11.5px'>" + fpRows + "</table>" +
+          "</details>";
+      }
       tr.innerHTML =
         "<td class='mono muted'>" + ts + "</td>" +
         "<td class='mono'>" + v.ip + "</td>" +
@@ -217,10 +236,8 @@ function initJobPolling() {
         "<td class='muted'>" + v.environment + "</td>" +
         "<td class='mono muted'>" + v.domain + "</td>" +
         "<td class='mono muted'>" + v.profile + "</td>" +
-        "<td><details><summary class='muted' style='cursor:pointer'>huella</summary>" +
-        "<table style='min-width:260px; font-size:11.5px'>" + fpRows + "</table>" +
-        "</details></td>";
-      table.appendChild(tr);
+        "<td>" + fpCell + "</td>";
+      tbody.appendChild(tr);
     });
   };
 
