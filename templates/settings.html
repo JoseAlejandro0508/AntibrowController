@@ -25,6 +25,10 @@
   <input type="number" name="checker_rotate_after" id="checker_rotate_after" value="{{ parsed['checker_rotate_after'] }}" min="1" max="100">
   <p class="hint">Semántica sticky: mientras un fetch responde (score ok o riesgo), la entrada se MANTIENE; N fallos seguidos → nuevo tag (IP nueva) + siguiente URL. Rotación quirúrgica, cero congelamiento.</p>
 
+  <label for="pool_target_size">Tamaño objetivo del banco de sesiones</label>
+  <input type="number" name="pool_target_size" id="pool_target_size" value="{{ parsed['pool_target_size'] }}" min="5" max="1000">
+  <p class="hint">El llenado es ADAPTATIVO: cada país tiene target = su peso × este tamaño — el pool llena por DÉFICIT (el país hambriento primero, el saturado descansa sin quemar probes). Ej: 30 con regla 20%/país → ~6 por país.</p>
+
   <label for="checker_max_failures">Caídas consecutivas del checker que DETIENEN todo</label>
   <input type="number" name="checker_max_failures" id="checker_max_failures" value="{{ parsed['checker_max_failures'] }}" min="1" max="1000">
   <p class="hint">con el IP check activo el paso es obligatorio (fail-closed). N caídas seguidas → job detenido con registro del error.</p>

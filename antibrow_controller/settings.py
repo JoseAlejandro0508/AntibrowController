@@ -25,6 +25,9 @@ DEFAULTS: Dict[str, str] = {
     # Fallos CONSECUTIVOS del checker que ROTAN su proxy/sesion
     # (semantica StickyRotationProvider: mantiene el que funciona).
     "checker_rotate_after": "3",
+    # Tamano objetivo del banco (sesiones): el llenado adaptativo
+    # llena por DEFICIT contra este objetivo ponderado por pais.
+    "pool_target_size": "30",
     # Cap global de workers por job (sanidad del host).
     "max_threads": "32",
     # Default de ip_endpoint para configs nuevas.
@@ -37,7 +40,8 @@ DEFAULTS: Dict[str, str] = {
 }
 
 _LIST_KEYS = {"checker_proxies"}
-_INT_KEYS = {"checker_max_failures", "checker_rotate_after", "max_threads"}
+_INT_KEYS = {"checker_max_failures", "checker_rotate_after",
+             "max_threads", "pool_target_size"}
 
 
 def get_all() -> Dict[str, Any]:

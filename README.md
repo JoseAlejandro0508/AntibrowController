@@ -117,10 +117,23 @@ opcionalmente el **consumo FIFO**. El banco es la tabla
 - **Consumo**: FIFO por antigüedad dentro del país (las más viejas
   primero — aprovechá antes de vencer). Banco vacío → pre-check
   propio como fallback, nunca se espera.
+- **Llenado adaptativo por déficit**: el filler sortea país ponderado
+  por **déficit** contra el objetivo (`pool_target_size` en Ajustes,
+  default 30, repartido por los pesos del perfil) — el país hambriento
+  se llena primero, el saturado descansa **sin quemar probes**
+  (`pool_full` en el log), y el banco converge a tu regla en vez de
+  desbalancearse (medido antes: co:80 vs us:8 contra 20%).
+- **Rescate FIFO-global**: el worker sortea país con tu regla; si ese
+  país no tiene stock, rescata la sesión más vieja de **cualquier**
+  país (`pool_rescue` en el log) antes de pagar un pre-check — y usa
+  el país DE LA FILA (el sid fue probeado con su país: otro país con
+  ese sid le daría otra IP al gateway).
 - **Ventanas por proveedor** (Ajustes, CSV `host:minutos`,
   defaults verificados de las docs): vencida = `expired`, jamás se
   usa — **pero no se borra**: la sesión muere, el conocimiento de su
-  IP (en `ip_cache`) queda para siempre.
+  IP (en `ip_cache`) queda para siempre. Y una IP vencida no-usada
+  **RENACE**: el re-llenado hace UPDATE de su fila (sid nuevo,
+  created=now) — cero filas basura.
 - **Conocimiento de IPs**: cada cheque guarda el **payload COMPLETO**
   del checker (`ip_cache.data`: país, ISP, flags, fuentes) — la
   próxima vez que esa IP aparezca, el score sale de la DB en cero

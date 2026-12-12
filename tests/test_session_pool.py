@@ -11,12 +11,11 @@ from antibrow_controller.db import db
 
 def _seed_pool(tmp_db, rows):
     with tmp_db.db() as conn:
-        conn.execute("INSERT INTO user (username, password_hash)"
+        conn.execute("INSERT OR IGNORE INTO user (username, password_hash)"
                      " VALUES ('t', 'x')")
         conn.execute(
-            "INSERT INTO config (author_id, name, urls, proxy_template)"
-            " VALUES (1, 'c', '[]', 'http://u@h:1')")
-        conn.execute("INSERT INTO job (config_id, author_id) VALUES (1, 1)")
+            "INSERT OR IGNORE INTO config (author_id, name, urls,"
+            " proxy_template) VALUES (1, 'c', '[]', 'http://u@h:1')")
     for row in rows:
         session_pool.put_session(*row)
 
@@ -90,6 +89,8 @@ def test_ip_is_recent_anywhere_banco_y_vistas(tmp_db):
     assert session_pool.ip_is_recent_anywhere("8.8.8.8", 2, ttl_minutes=60) is False
     # genero vista hace poco: repetida (ventana de IP unica)
     with db() as conn:
+        conn.execute(
+            "INSERT INTO job (config_id, author_id) VALUES (1, 1)")
         conn.execute(
             "INSERT INTO view_log (job_id, config_id, domain, ip,"
             " country, ua, profile, environment)"
@@ -194,6 +195,124 @@ def test_take_blindado_no_used_no_vencidas(tmp_db):
     row = session_pool.take_session(1, "prov-a", "us", ttl_minutes=60)
     assert row is not None
     assert row["sid"] == "sid-viva"   # la unica valida: FIFO y sana
+
+
+# ----------------------------------------------------------------------
+# llenado adaptativo por deficit + rescate (balance del banco)
+# ----------------------------------------------------------------------
+def test_deficit_por_pais_lo_que_falta_no_lo_que_abunda(tmp_db):
+    """El desbalance medido (co:80 vs us:8 contra 20%): el deficit
+    ordena llenar lo hambriento y descansar lo saturado."""
+    _seed_pool(tmp_db, [
+        (1, "prov-a", "co", "sid-co{0}".format(i), "10.0.0.{0}".format(i), 10)
+        for i in range(10)  # co saturado
+    ] + [
+        (1, "prov-a", "us", "sid-us", "11.0.0.1", 10),  # us hambriento
+    ])
+    weights = {"us": 20.0, "co": 20.0}
+    deficits = session_pool.deficit_by_country(
+        "prov-a", weights, target_total=20, ttl_minutes=60, config_id=1)
+    # target = 0.5 * 20 = 10 por pais
+    assert deficits["co"] == 0        # 10 en stock: cubierto
+    assert deficits["us"] == 9        # 1 de 10: hambriento
+    # pesos no normalizados: misma proporcion
+    deficits_raw = session_pool.deficit_by_country(
+        "prov-a", {"us": 2, "co": 2}, target_total=20,
+        ttl_minutes=60, config_id=1)
+    assert deficits_raw == deficits
+
+
+def test_deficit_total_cero_con_banco_cubierto(tmp_db):
+    _seed_pool(tmp_db, [
+        (1, "prov-a", "us", "sid-us{0}".format(i), "12.0.0.{0}".format(i), 10)
+        for i in range(5)
+    ] + [
+        (1, "prov-a", "mx", "sid-mx{0}".format(i), "13.0.0.{0}".format(i), 10)
+        for i in range(5)
+    ])
+    deficits = session_pool.deficit_by_country(
+        "prov-a", {"us": 50.0, "mx": 50.0}, target_total=10,
+        ttl_minutes=60, config_id=1)
+    assert deficits == {"us": 0, "mx": 0}   # lleno: el filler descansa
+
+
+def test_take_any_rescata_la_mas_vieja_de_cualquier_pais(tmp_db):
+    _seed_pool(tmp_db, [
+        (1, "prov-a", "us", "sid-old", "20.0.0.1", 10),
+        (1, "prov-a", "mx", "sid-new", "20.0.0.2", 20),
+    ])
+    past = time.strftime("%Y-%m-%d %H:%M:%S",
+                         time.localtime(time.time() - 5))
+    with db() as conn:
+        conn.execute("UPDATE session_pool SET created = ?"
+                     " WHERE sid = 'sid-old'", (past,))
+    row = session_pool.take_any_session(1, "prov-a", ttl_minutes=60)
+    assert row["sid"] == "sid-old"        # FIFO global: la mas vieja
+    assert row["country"] == "us"         # con SU pais (el sid manda)
+    # vencidas y used nunca se rescatan (proveedor limpio para aislar)
+    _seed_pool(tmp_db, [(1, "prov-b", "es", "sid-vencida", "20.0.0.3", 10)])
+    with db() as conn:
+        past2 = time.strftime("%Y-%m-%d %H:%M:%S",
+                              time.localtime(time.time() - 999 * 60))
+        conn.execute("UPDATE session_pool SET created = ?"
+                     " WHERE sid = 'sid-vencida'", (past2,))
+    assert session_pool.take_any_session(1, "prov-b", 60) is None
+
+
+def test_fill_one_llena_por_deficit_no_el_saturado(tmp_db, monkeypatch):
+    """El hambriento (us) se llena; el saturado (co, deficit 0) JAMAS
+    se sortea — el banco converge a la regla."""
+    import random as _random
+    import antibrow_controller.runner as runner_mod
+    from antibrow_controller.runner import JobRunner, _JobHandle
+
+    with tmp_db.db() as conn:
+        conn.execute("INSERT INTO user (username, password_hash)"
+                     " VALUES ('t', 'x')")
+        conn.execute(
+            "INSERT INTO config (author_id, name, urls, proxy_template)"
+            " VALUES (1, 'c', '[]', 'http://u@h:1')")
+        cursor = conn.execute(
+            "INSERT INTO job (config_id, author_id) VALUES (1, 1)")
+        job_id = int(cursor.lastrowid)
+
+    for i in range(10):  # co saturado
+        session_pool.put_session(1, "prov-a", "co",
+                                 "sid-co{0}".format(i), "30.0.0.{0}".format(i),
+                                 10, ttl_minutes=60)
+
+    handle = _JobHandle(job_id=job_id, config_id=1, views=10)
+    handle.behaviour = {
+        "countries": {"us": 20.0, "co": 20.0},
+        "providers": [{"proxy": "http://u-country-{country}-session-{session}@g:1",
+                       "label": "prov-a"}],
+        "ip_reuse_days": 2, "ip_check_max_score": 30,
+        "ip_endpoint": "https://api.ipify.org",
+        "keep_profiles": True,
+    }
+    handle.provider_ttls = {"prov-a": 60}
+    handle.pool_target = 20
+    handle.ip_lookup = lambda ip: {"score": 1.0, "level": "Low"}
+
+    probed_countries = []
+    probe_state = {"n": 0}
+
+    def fake_probe(url, *a, **k):
+        probed_countries.append(
+            url.split("country-")[1].split("-")[0])
+        probe_state["n"] += 1
+        return "40.0.0.{0}".format(probe_state["n"])
+
+    monkeypatch.setattr(runner_mod.ipcheck, "probe_exit_ip", fake_probe)
+
+    runner = JobRunner()
+    outcomes = [runner._fill_one(handle, "p1", _random.Random(i))
+                for i in range(12)]
+    assert "full" not in outcomes[:10]               # us tenia deficit 10
+    assert set(probed_countries) == {"us"}            # SOLO el hambriento
+    assert outcomes.count("filled") >= 8               # IPs distintas: llenan
+    # y cuando us tambien se cubre (deficit 10 cubierto): full
+    assert runner._fill_one(handle, "p1", _random.Random(99)) == "full"
 
 
 def test_provider_ttls_from_settings_con_defaults(tmp_db, monkeypatch):

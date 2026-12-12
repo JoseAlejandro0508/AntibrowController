@@ -413,6 +413,8 @@ def settings_page():
                 "checker_max_failures", 5, lo=1, hi=1000, integer=True)),
             "checker_rotate_after": int(_number(
                 "checker_rotate_after", 3, lo=1, hi=100, integer=True)),
+            "pool_target_size": int(_number(
+                "pool_target_size", 30, lo=5, hi=1000, integer=True)),
             "max_threads": int(_number(
                 "max_threads", 32, lo=1, hi=256, integer=True)),
             "ip_endpoint": request.form.get("ip_endpoint", "").strip()

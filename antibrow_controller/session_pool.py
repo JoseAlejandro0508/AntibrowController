@@ -183,6 +183,65 @@ def counts(config_id: int) -> Dict[str, Any]:
     return {"by_status": by_status, "queued_by_provider_country": by_country}
 
 
+def take_any_session(config_id: int, provider: str,
+                      ttl_minutes: int) -> Optional[Dict[str, Any]]:
+    """RESCATE: la sesión más vieja de CUALQUIER país (FIFO global).
+
+    La usa el worker cuando el país sorteado no tiene stock: algo es
+    mejor que dejar la sesión morir envejeciendo — y el país de la
+    FILA manda (el sid fue probeado con SU país: otro país con ese
+    sid le daría otra IP al gateway).
+    """
+    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                           time.localtime(time.time() - ttl_minutes * 60))
+    with db() as conn:
+        row = conn.execute(
+            "UPDATE session_pool SET status = 'used',"
+            " used_at = CURRENT_TIMESTAMP"
+            " WHERE id = ("
+            "   SELECT id FROM session_pool"
+            "   WHERE config_id = ? AND provider = ?"
+            "     AND status = 'queued' AND created >= ?"
+            "   ORDER BY created ASC LIMIT 1)"
+            " RETURNING sid, ip, score, country, created",
+            (config_id, provider, cutoff)).fetchone()
+    if row is None:
+        return None
+    return {"sid": row["sid"], "ip": row["ip"], "score": row["score"],
+            "country": row["country"] or "",
+            "created": row["created"]}
+
+
+def deficit_by_country(provider: str, weights: Dict[str, float],
+                        target_total: int, ttl_minutes: int,
+                        config_id: int) -> Dict[str, int]:
+    """Déficit por país: lo que FALTA, no lo que abunda (llenado
+    adaptativo — el desbalance medido: co:80 vs us:8 contra 20%).
+
+    target_pais = max(1, peso_normalizado × target_total)
+    deficit = max(0, target - inventario(queued, en ventana))
+    El filler sortea ponderado por DÉFICIT: el país hambriento se
+    llena primero; el saturado deja de acumular (y el filler descansa
+    cuando todo está cubierto — cero probes quemados en vano).
+    """
+    total_weight = sum(max(0.0, float(w)) for w in weights.values()) or 1.0
+    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                           time.localtime(time.time() - ttl_minutes * 60))
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT country, COUNT(*) c FROM session_pool"
+            " WHERE config_id = ? AND provider = ?"
+            "   AND status = 'queued' AND created >= ?"
+            " GROUP BY country", (config_id, provider, cutoff)).fetchall()
+    inventory = {(row["country"] or ""): row["c"] for row in rows}
+    deficits: Dict[str, int] = {}
+    for country, weight in weights.items():
+        share = max(0.0, float(weight)) / total_weight
+        target = max(1, int(round(share * target_total)))
+        deficits[country] = max(0, target - inventory.get(country, 0))
+    return deficits
+
+
 def snapshot(config_id: int) -> Dict[str, Any]:
     """Vista viva de la cola para la pagina del pool.
 
@@ -237,7 +296,8 @@ def provider_ttls_from_settings() -> Dict[str, int]:
 
 
 __all__ = [
-    "DEFAULT_PROVIDER_TTLS", "take_session", "put_session",
+    "DEFAULT_PROVIDER_TTLS", "take_session", "take_any_session",
+    "deficit_by_country", "put_session",
     "ip_is_recent_anywhere", "purge_expired", "counts", "snapshot",
     "provider_ttls_from_settings",
 ]

@@ -114,6 +114,8 @@ class _JobHandle:
         self.base_kwargs: Dict[str, Any] = {}
         # banco: ventanas por proveedor (minutos), seteado en launch
         self.provider_ttls: Dict[str, int] = {}
+        # banco: tamano objetivo (llenado adaptativo por deficit)
+        self.pool_target: int = 30
 
     def ticket(self) -> bool:
         """True si este worker puede intentar una vista mas."""
@@ -372,10 +374,11 @@ class JobRunner:
             t.start()
 
         # pool de checkers: hilos que SOLO llenan el banco en paralelo
-        # (la ruleta de paises del perfil gobierna el llenado — el banco
-        # respira como el perfil, coherencia pedida por el usuario)
+        # (llenado ADAPTATIVO por deficit: el pais hambriento primero,
+        # el saturado descansa — contra el desbalance medido co:80/us:8)
         if params["pool_enabled"]:
             handle.provider_ttls = session_pool.provider_ttls_from_settings()
+            handle.pool_target = int(global_settings.get("pool_target_size", 30))
             for i in range(max(1, params["pool_threads"])):
                 t = threading.Thread(
                     target=self._pool_filler,
@@ -496,14 +499,16 @@ class JobRunner:
     # pool de checkers: llenar el banco (sesiones pre-aprobadas)
     # ------------------------------------------------------------------
     def _pool_filler(self, handle: _JobHandle, name: str) -> None:
-        """Hilo llenador: sesion -> probe -> gate -> banco.
+        """Hilo llenador: deficit -> probe -> gate -> banco.
 
         Backoff propio tras caidas del checker (la leccion del job #6:
         sin el, el llenador cicla en vano quemando probes del gateway
         del bot mientras el checker esta en su ventana de cooldown).
+        'full' (banco cubierto): descanso LARGO — cero probes en vano.
         """
         rng = random.Random()
         fills = 0
+        full_streak = 0
         checker_wait = 0.0
         while not handle.stop.is_set():
             try:
@@ -515,8 +520,19 @@ class JobRunner:
                     checker_wait = min(30.0, (checker_wait or 5.0) + 5.0)
                     _sleep(checker_wait, handle.stop)
                     continue
-                # checker sano (o descarte propio del pool): ritmo normal
                 checker_wait = 0.0
+                if outcome == "full":
+                    # banco cubierto: descansar SIN quemar probes; log
+                    # ocasional para que el feed sepa por que esta quieto
+                    full_streak += 1
+                    if full_streak % 20 == 1:
+                        log_event(handle.job_id, name, kind="pool_full",
+                                  detail="banco cubierto (objetivo {0})"
+                                         " — descansando sin"
+                                         " probes".format(handle.pool_target))
+                    _sleep(10.0, handle.stop)
+                    continue
+                full_streak = 0
                 if fills % 10 == 0:
                     # purga periodica: vencidas -> expired (nunca se
                     # borran — la sesion muere, el conocimiento queda)
@@ -536,18 +552,18 @@ class JobRunner:
 
     def _fill_one(self, handle: _JobHandle, name: str,
                   rng: random.Random) -> str:
-        """Un llenado. Devuelve el resultado para el backoff del filler:
+        """Un llenado ADAPTATIVO por déficit. Devuelve el resultado
+        para el backoff del filler:
 
         'filled'  -> sesion encolada (o RENACIDA: update de fila vencida)
         'repeat'  -> ip repetida descartada (regla anti-repetida)
         'risk'    -> gate rechazo (conocimiento en ip_cache)
         'noprobe' -> probe caido (nada que hacer esta vuelta)
-        'unknown' -> EL CHECKER fallo — LEY: nada se almacena; el
-                     caller hace backoff para no ciclar en vano
+        'full'    -> deficit TOTAL en cero: el banco esta cubierto —
+                     descansar SIN quemar probes del gateway
+        'unknown' -> EL CHECKER fallo — LEY: nada se almacena
         """
         cfg = handle.behaviour
-        countries = cfg["countries"]
-        country = rotors.roll_weighted(countries, rng) if countries else None
         provider = cfg["providers"][handle.provider_index]
         proxy_url = provider["proxy"]
         if "{session}" not in proxy_url:
@@ -555,6 +571,18 @@ class JobRunner:
         # ventana del proveedor ACTIVO: gobierna el anti-repeat del
         # pool y el renacer de filas vencidas (diseno del usuario)
         ttl = session_pool._ttl_for(handle.provider_ttls, provider["label"])
+
+        # ADAPTATIVO: sortear por DEFICIT contra el objetivo ponderado
+        # por pais — el pais hambriento (us:8 contra ~6 esperadas) se
+        # llena primero; el saturado (co:80) deja de acumular
+        deficits = session_pool.deficit_by_country(
+            provider["label"], cfg["countries"] or {},
+            handle.pool_target, ttl, handle.config_id)
+        positive = {c: d for c, d in deficits.items() if d > 0}
+        if not positive:
+            return "full"  # banco cubierto: cero probes en vano
+        country = rotors.roll_weighted(positive, rng)
+
         sid = uuid.uuid4().hex[:12]
         probe_url = mapping.resolve_session_proxy(proxy_url, country, sid)
         ip = ipcheck.probe_exit_ip(probe_url, cfg["ip_endpoint"])
@@ -599,8 +627,8 @@ class JobRunner:
         handle.checker_failures = 0
         log_event(handle.job_id, name, kind="pool_fill", ip=ip,
                   country=country or "",
-                  detail="sesion {0} (score {1}, sid {2}…)".format(
-                      outcome, result["score"], sid[:6]))
+                  detail="sesion {0} (score {1}, deficit {2})".format(
+                      outcome, result["score"], deficits.get(country, 0)))
         return "filled"
 
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:
@@ -736,17 +764,33 @@ class JobRunner:
                           ip=pre_ip, country=country or "",
                           detail="sesion del banco (score {0}, FIFO — "
                                  "la mas vieja primero)".format(row["score"]))
-                if not self._ip_is_fresh(handle, pre_ip, cfg["domains"],
-                                         cfg["ip_reuse_days"]):
-                    # al llenar se filtro, pero pudo usarse mientras
-                    # estuvo en cola: repetida -> rotacion + siguiente
-                    handle.mark_skip()
-                    self._register_provider_repeat(handle)
-                    log_event(handle.job_id, worker, level="skip",
-                              kind="ip_skip", ip=pre_ip, country=country or "",
-                              detail="ip del banco ya usada en {0} dias".format(
-                                  cfg["ip_reuse_days"]))
-                    return "skip"
+            else:
+                # RESCATE (diseno ratificado): el pais sorteado no tiene
+                # stock -> la mas vieja de CUALQUIER pais antes de pagar
+                # un pre-check de ~8s. El pais DE LA FILA manda: el sid
+                # fue probeado con su propio pais (otro pais + ese sid
+                # le daria otra IP al gateway).
+                row = session_pool.take_any_session(
+                    handle.config_id, provider["label"], ttl)
+                if row is not None:
+                    sid = row["sid"]
+                    pre_ip = row["ip"]
+                    country = row["country"] or country
+                    log_event(handle.job_id, worker, kind="pool_rescue",
+                              ip=pre_ip, country=country or "",
+                              detail="pais sorteado sin stock — rescatada"
+                                     " la mas vieja ({0})".format(country))
+            if row is not None and not self._ip_is_fresh(
+                    handle, pre_ip, cfg["domains"], cfg["ip_reuse_days"]):
+                # al llenar se filtro, pero pudo usarse mientras
+                # estuvo en cola: repetida -> rotacion + siguiente
+                handle.mark_skip()
+                self._register_provider_repeat(handle)
+                log_event(handle.job_id, worker, level="skip",
+                          kind="ip_skip", ip=pre_ip, country=country or "",
+                          detail="ip del banco ya usada en {0} dias".format(
+                              cfg["ip_reuse_days"]))
+                return "skip"
 
         # ------- FASE 1: pre-check propio (solo si no vino del banco) -------
         if sticky and pre_ip is None:

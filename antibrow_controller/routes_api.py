@@ -36,7 +36,8 @@ bp = Blueprint("api", __name__)
 # views = el flujo de vistas de los workers.
 POOL_KINDS = (
     "pool_fill", "pool_repeat", "pool_unknown", "pool_risk",
-    "pool_purge", "pool_take", "pool_exit", "pool_error",
+    "pool_purge", "pool_take", "pool_rescue", "pool_full",
+    "pool_exit", "pool_error",
     "checker_rotate", "provider_switch",
 )
 VIEWS_KINDS = (
