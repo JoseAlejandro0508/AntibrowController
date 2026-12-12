@@ -538,7 +538,7 @@ class JobRunner:
                   rng: random.Random) -> str:
         """Un llenado. Devuelve el resultado para el backoff del filler:
 
-        'filled'  -> sesion encolada
+        'filled'  -> sesion encolada (o RENACIDA: update de fila vencida)
         'repeat'  -> ip repetida descartada (regla anti-repetida)
         'risk'    -> gate rechazo (conocimiento en ip_cache)
         'noprobe' -> probe caido (nada que hacer esta vuelta)
@@ -552,14 +552,19 @@ class JobRunner:
         proxy_url = provider["proxy"]
         if "{session}" not in proxy_url:
             return "noprobe"
+        # ventana del proveedor ACTIVO: gobierna el anti-repeat del
+        # pool y el renacer de filas vencidas (diseno del usuario)
+        ttl = session_pool._ttl_for(handle.provider_ttls, provider["label"])
         sid = uuid.uuid4().hex[:12]
         probe_url = mapping.resolve_session_proxy(proxy_url, country, sid)
         ip = ipcheck.probe_exit_ip(probe_url, cfg["ip_endpoint"])
         if not ip:
             return "noprobe"  # proxy/probe caido: nada que llenar
 
-        # anti-repetida al llenar: banco + view_log dentro de la ventana
-        if session_pool.ip_is_recent_anywhere(ip, cfg["ip_reuse_days"]):
+        # anti-repetida al llenar: dos ventanas, dos sentidos (ver
+        # ip_is_recent_anywhere) — una IP con fila vencida NO frena:
+        # renace mas abajo sin duplicar espacio en la DB
+        if session_pool.ip_is_recent_anywhere(ip, cfg["ip_reuse_days"], ttl):
             log_event(handle.job_id, name, level="skip", kind="pool_repeat",
                       ip=ip, country=country or "",
                       detail="ip repetida en {0} dias — sesion NO "
@@ -587,14 +592,15 @@ class JobRunner:
                       detail="checker fallo — sesion descartada, NADA "
                              "almacenado: {0}".format(result["error"]))
             return "unknown"
-        # score ok -> sesion pre-aprobada a la cola
-        session_pool.put_session(handle.config_id, provider["label"],
-                                 country or "", sid, ip, result["score"])
+        # score ok -> sesion pre-aprobada a la cola (con renacer)
+        outcome = session_pool.put_session(
+            handle.config_id, provider["label"], country or "", sid, ip,
+            result["score"], ttl_minutes=ttl)
         handle.checker_failures = 0
         log_event(handle.job_id, name, kind="pool_fill", ip=ip,
                   country=country or "",
-                  detail="sesion encolada (score {0}, sid {1}…)".format(
-                      result["score"], sid[:6]))
+                  detail="sesion {0} (score {1}, sid {2}…)".format(
+                      outcome, result["score"], sid[:6]))
         return "filled"
 
     def _worker_exit(self, handle: _JobHandle, worker: str) -> None:

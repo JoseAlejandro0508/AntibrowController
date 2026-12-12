@@ -59,29 +59,91 @@ def take_session(config_id: int, provider: str, country: str,
 
 
 def put_session(config_id: int, provider: str, country: str,
-                sid: str, ip: str, score: float) -> None:
+                sid: str, ip: str, score: float,
+                ttl_minutes: int = 30) -> str:
+    """Encola (sid, ip, score). RENACER (diseño del usuario):
+
+    * ya existe fila de esa (config, ip) NO USADA y VENCIDA de la
+      ventana del proveedor -> UPDATE de esa fila: sid nuevo,
+      created = now, status = 'queued' — el banco queda compacto
+      (una fila por IP viva) y sin conflicto con la ventana de
+      búsqueda. Cero INSERT basura.
+    * ya existe fila NO usada DENTRO de la ventana -> nada (ya está
+      en cola: evita duplicados por carrera entre fillers).
+    * fila USED jamás se toca: la vista histórica es intocable (Ley
+      de no pérdida) — si la IP re-entra (fuera de la ventana de
+      vistas), lo hace en fila nueva.
+
+    Devuelve 'reborn' | 'created' | 'ignored'.
+    """
+    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                           time.localtime(time.time() - ttl_minutes * 60))
     with db() as conn:
+        row = conn.execute(
+            "UPDATE session_pool SET sid = ?, provider = ?, country = ?,"
+            " score = ?, status = 'queued', used_at = NULL,"
+            " created = CURRENT_TIMESTAMP"
+            " WHERE id = ("
+            "   SELECT id FROM session_pool"
+            "   WHERE config_id = ? AND ip = ?"
+            "     AND status IN ('queued', 'expired')"
+            "     AND created < ?"
+            "   ORDER BY id ASC LIMIT 1)"
+            " RETURNING id",
+            (sid, provider, country or "", float(score),
+             config_id, ip, cutoff)).fetchone()
+        if row is not None:
+            return "reborn"
+        # fila no-usada DENTRO de la ventana: ya vive en la cola — no
+        # duplicar (carrera entre fillers)
+        alive = conn.execute(
+            "SELECT 1 FROM session_pool WHERE config_id = ? AND ip = ?"
+            " AND status IN ('queued', 'expired') AND created >= ?"
+            " LIMIT 1", (config_id, ip, cutoff)).fetchone()
+        if alive is not None:
+            return "ignored"
         conn.execute(
             "INSERT INTO session_pool (config_id, provider, country,"
             " sid, ip, score, status) VALUES (?, ?, ?, ?, ?, ?, 'queued')",
             (config_id, provider, country or "", sid, ip, float(score)))
+        return "created"
 
 
-def ip_is_recent_anywhere(ip: str, window_days: int) -> bool:
-    """Anti-repetida al LLENAR: la IP ya esta en el banco o genero
-    vista dentro de la ventana (view_log)? Si si -> NO almacenar."""
-    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                           time.localtime(time.time() - window_days * 86400))
+def ip_is_recent_anywhere(ip: str, window_days: int,
+                          ttl_minutes: int = 30) -> bool:
+    """Anti-repetida al LLENAR — DOS ventanas, DOS sentidos (diseño del
+    usuario ratificado):
+
+    * filas del pool NO USADAS: cuentan solo dentro de la VENTANA DEL
+      PROVEEDOR (``ttl_minutes``) — una vencida no frena: RENACE por
+      update en vez de duplicarse;
+    * filas USED y vistas registradas: la ventana de IP única
+      (``window_days``) — la IP que generó vista no vuelve a entrar
+      hasta vencerla.
+    """
+    pool_cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                                time.localtime(time.time() - ttl_minutes * 60))
+    view_cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                                time.localtime(time.time() - window_days * 86400))
     with db() as conn:
+        # pool no-usada dentro de la ventana del proveedor
         pooled = conn.execute(
-            "SELECT 1 FROM session_pool WHERE ip = ? AND created >= ?"
-            " LIMIT 1", (ip, cutoff)).fetchone()
+            "SELECT 1 FROM session_pool WHERE ip = ?"
+            " AND status IN ('queued', 'expired') AND created >= ?"
+            " LIMIT 1", (ip, pool_cutoff)).fetchone()
         if pooled is not None:
             return True
+        # generó vista dentro de la ventana de IP única
         viewed = conn.execute(
             "SELECT 1 FROM view_log WHERE ip = ? AND created >= ?"
-            " LIMIT 1", (ip, cutoff)).fetchone()
-    return viewed is not None
+            " LIMIT 1", (ip, view_cutoff)).fetchone()
+        if viewed is not None:
+            return True
+        # usada del pool: la vista está en view_log — misma ventana
+        used = conn.execute(
+            "SELECT 1 FROM session_pool WHERE ip = ? AND status = 'used'"
+            " AND used_at >= ? LIMIT 1", (ip, view_cutoff)).fetchone()
+    return used is not None
 
 
 def purge_expired(provider_ttls: Dict[str, int]) -> int:
