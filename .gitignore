@@ -5,3 +5,9 @@ instance/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+# Docker: datos vivos y secretos jamas al repo (Ley de no-perdida:
+# data/ se respalda, no se versiona)
+data/
+.env
+.venv/
+venv/

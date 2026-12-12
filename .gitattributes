@@ -1,0 +1,8 @@
+# autocrlf=true en este equipo: sin estas reglas, el checkout convierte
+# LF -> CRLF y el container muere con "RUN\r no es instrucción" o
+# "bad interpreter" en el entrypoint. Dockerfile/sh/compose van SIEMPRE LF.
+Dockerfile text eol=lf
+*.sh text eol=lf
+.dockerignore text eol=lf
+compose.yaml text eol=lf
+.env.example text eol=lf

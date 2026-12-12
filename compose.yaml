@@ -1,0 +1,40 @@
+# antibrow-controller — entorno unico: VPS Linux sin GUI o Windows
+# (Docker Desktop + WSL2). En ambos el container es Linux, asi que el
+# kernel antibrow que se baja es linux64 — mismo comportamiento.
+#
+#   cp .env.example .env   # API key + secret + TZ
+#   docker compose up -d --build
+#   -> http://localhost:8000
+services:
+  app:
+    build:
+      context: .
+      # Los repos hermanos no estan publicados en ningun lado: entran
+      # como contextos adicionales de BuildKit (el contexto principal
+      # se queda limpio: sin .git, .venv ni datos ajenos).
+      additional_contexts:
+        mobile: ../antibrow-mobile
+        ipcheck: ../IpCheckerApi
+    image: antibrow-controller:latest
+    container_name: antibrow-controller
+    ports:
+      - "8000:8000"
+    env_file:
+      # opcional: sin .env solo faltan API key y secret (la UI anda)
+      - path: .env
+        required: false
+    volumes:
+      # LA JOYA: SQLite con toda la data (Ley de no-perdida)
+      - ./data/db:/app/instance
+      # license.key del kernel (alternativa a ANTIBROW_API_KEY)
+      - ./data/antibrow:/root/.antibrow
+      # kernel fp-chromium descargado + perfiles: no se re-baja jamas
+      - ./data/cache:/root/.anti-detect-browser
+      # scripts PRE/POST: se editan en el host, sin rebuild
+      - ./scripts:/app/scripts
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -44,6 +44,107 @@ claro) → **Ajustes** (proxys del checker, ver abajo) → **Nueva config**
 
 ---
 
+## 🐳 Docker — VPS Linux sin GUI o Windows
+
+**Un único entorno** para las dos plataformas: en el VPS Debian/Ubuntu
+sin escritorio y en Windows (Docker Desktop con backend WSL2) corre el
+MISMO container Linux — por eso el kernel antibrow que se baja es el
+linux64 en ambos lados (el SDK abstrae la plataforma).
+
+### Requisitos
+
+- Docker + Compose **v2.17 o superior** (en Windows: Docker Desktop
+  con WSL2).
+- Los tres repos **juntos como hermanos** (no están publicados en
+  ningún paquete remoto — viajan los tres):
+
+```
+Projects/
+  antibrow-controller/   ← este repo (contexto de build)
+  antibrow-mobile/       ← contexto adicional "mobile"
+  IpCheckerApi/          ← contexto adicional "ipcheck"
+```
+
+### Arranque
+
+```bash
+cd antibrow-controller
+cp .env.example .env      # API key + secret + TZ (ver .env.example)
+docker compose up -d --build
+# → http://localhost:8000   (en el VPS: http://<ip>:8000)
+```
+
+Primer uso igual que en local: `/register` → Ajustes → Nueva config →
+Lanzar. El **primer lanzamiento** tarda unos minutos: el container
+baja el kernel linux64 (`fp-chromium-150-linux64.zip`) a `data/cache/`
+— después queda cacheado en el volumen y no se re-baja jamás.
+
+### Qué vive en volúmenes (Ley de no-pérdida)
+
+| Host | Container | Qué es |
+|---|---|---|
+| `./data/db` | `/app/instance` | **SQLite — TODA tu data** |
+| `./data/antibrow` | `/root/.antibrow` | `license.key` (alternativa a `ANTIBROW_API_KEY`) |
+| `./data/cache` | `/root/.anti-detect-browser` | kernel descargado + perfiles |
+| `./scripts` | `/app/scripts` | tus JS PRE/POST (se editan sin rebuild) |
+
+**Backup consistente** (con el container corriendo — SQLite en WAL no
+se copia bien a "capón"): `VACUUM INTO` hace una copia atómica:
+
+```bash
+docker compose exec app python -c "import sqlite3; sqlite3.connect('/app/instance/antibrow.sqlite').execute(\"VACUUM INTO '/app/instance/backup.sqlite'\")"
+# → sale como ./data/db/backup.sqlite en el host; rotá a mano
+```
+
+O pará el container (`docker compose stop`) y copiá `./data/db/`
+entero con rsync/tar.
+
+### Detalles que importan
+
+- **gunicorn con UN solo worker** (`--workers 1 --threads 16`): el
+  JobRunner es un singleton por proceso con su scheduler (hilo cada
+  30s) y los jobs viven en threads del proceso. N workers = N
+  schedulers disparando el doble de jobs y peleando por SQLite. No es
+  una preferencia: es el diseño del v1.
+- **Xvfb (pantalla virtual)**: el kernel de AntiBrow **siempre abre
+  una ventana real en Linux** — el checkbox "Headless" del form no
+  agrega `--headless` ahí (el SDK solo usa el truco off-screen en
+  Windows). Sin display en el VPS, cada lanzamiento moriría con
+  "cannot open display". El entrypoint levanta `Xvfb :99`, exporta
+  `DISPLAY` y cualquier config arranca.
+- **`TZ` en `.env`**: el ⏰ programador dispara a la hora *local* del
+  proceso. Sin `TZ`, la VPS corre en UTC y tus disparos se corren tu
+  offset completo (tu "7:00" sale a las 7:00 de Greenwich).
+- **Sin GPU**: el SDK ya pasa `--no-sandbox`, `--disable-dev-shm-usage`
+  y render por software (SwiftShader) en Linux — flags pensados
+  exactamente para Docker, así que ni falta hace `/dev/shm` ni GPU.
+- **Licencia**: `ANTIBROW_API_KEY` en `.env` o el archivo
+  `data/antibrow/license.key`. Sin ella la UI anda y el error del job
+  te dice cómo resolverlo.
+- El container se sirve con healthcheck propio (urllib contra
+  `/login`) y logs rotados (3 × 10 MB) — en un VPS el disco no se llena.
+
+### Tests adentro del container
+
+```bash
+docker compose run --rm app pytest tests
+```
+
+Van con DB tmp aislada (el conftest la monkeypatchea) — jamás tocan
+`instance/`.
+
+### Solución de problemas
+
+| Síntoma | Causa / fix |
+|---|---|
+| Job falla con `LicenseError` | Falta `ANTIBROW_API_KEY` en `.env` o `data/antibrow/license.key` |
+| El primer lanzamiento tarda | Descarga del kernel linux64 — solo la primera vez |
+| `cannot open display` | No debería pasar (Xvfb lo evita): mirá `docker compose logs app` |
+| Container en restart-loop | `docker compose logs app` — el healthcheck apunta a `/login` |
+| Disparos ⏰ a la hora equivocada | `TZ` vacío en `.env` — la VPS corre en UTC |
+
+---
+
 ## 📦 Dependencias
 
 | Paquete | Origen | Para qué |

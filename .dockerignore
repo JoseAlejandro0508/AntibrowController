@@ -1,0 +1,18 @@
+# nada de esto entra en la imagen
+.git
+.gitignore
+.gitattributes
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+instance/
+data/
+scripts/
+.env
+.env.example
+compose.yaml
+Dockerfile
+.dockerignore
+.impeccable.md
