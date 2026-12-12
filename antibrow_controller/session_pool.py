@@ -320,22 +320,29 @@ def snapshot(config_id: int) -> Dict[str, Any]:
 
 
 def provider_ttls_from_settings() -> Dict[str, int]:
-    """Settings -> {host: minutos} con defaults verificados."""
+    """Settings -> {host: minutos} con defaults verificados.
+
+    El settings guarda CSV ``host:minutos`` (formato del formulario
+    de Ajustes: ``gate.nodemaven.com:8080:1440, gw.dataimpulse.com:823:30``)
+    — hosts con puerto incluido: el split es por el ULTIMO dos puntos.
+    """
     from . import settings as gs
 
     raw = gs.get_all().get("provider_ttls")
     out = dict(DEFAULT_PROVIDER_TTLS)
     if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw or "{}")
-            if isinstance(parsed, dict):
-                for host, minutes in parsed.items():
-                    try:
-                        out[str(host)] = int(minutes)
-                    except (TypeError, ValueError):
-                        continue
-        except ValueError:
-            pass
+        for item in raw.split(","):
+            item = item.strip()
+            if not item or ":" not in item:
+                continue
+            host, _, minutes = item.rpartition(":")
+            host = host.strip()
+            try:
+                minutes = int(minutes)
+            except ValueError:
+                continue
+            if host and minutes > 0:
+                out[host] = minutes
     elif isinstance(raw, dict):
         for host, minutes in raw.items():
             try:

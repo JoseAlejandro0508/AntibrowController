@@ -130,6 +130,7 @@ function initJobPolling() {
   let cursor = 0;
   let running = true;
   let feed = "all";
+  let lastViewsSig = null;  // firma del view_log: DOM intacto si no cambia
 
   const tabs = document.querySelectorAll("#feedTabs [data-feed]");
   tabs.forEach((btn) => {
@@ -179,6 +180,7 @@ function initJobPolling() {
           const v = Math.max(1, Math.min(100,
             parseInt(limitInput.value, 10) || 10));
           limitInput.value = String(v);
+          lastViewsSig = null;  // cambio manual: forzar redibujo
           try { localStorage.setItem("antibrow_views_limit", String(v)); }
           catch (e) { /* sin storage: vive la sesion */ }
           refreshViews();
@@ -187,18 +189,30 @@ function initJobPolling() {
     }
     const res = await fetch("/api/job/" + jobId + "/views?limit=" + limit);
     const data = await res.json();
-    const table = document.getElementById("viewsTable");
-    // BUG medido en vivo: el remove limpiaba el TBODY pero el append
-    // escribia en el TABLE -> las filas quedaban fuera del tbody y se
-    // acumulaban infinito con cada tick. Ahora el tbody es el unico
-    // dueno del ciclo (limpiar y escribir en el MISMO nodo).
-    const tbody = table.querySelector("tbody") || table;
+    // BUG medido en vivo: reconstruir cada tick cerraba SOLO cualquier
+    // <details> de huella abierto (el usuario lo desplegaba y a los
+    // 1.5s moria). Doble fix: (1) NO tocar el DOM si nada cambio —
+    // el details abierto sobrevive; (2) si llegaron vistas nuevas,
+    // recordar los abiertos (por key de fila) y re-abrirlos en el
+    // render nuevo.
+    const sig = (data.views || []).map(v => (v.created || "") + "|" + (v.ip || "")).join(";");
+    if (sig === lastViewsSig) return;      // nada nuevo: DOM intacto
+    const openKeys = new Set();
+    const tbody = document.querySelector("#viewsTable tbody") ||
+        document.getElementById("viewsTable");
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      const d = tr.querySelector("details");
+      if (d && d.open && tr.dataset.key) openKeys.add(tr.dataset.key);
+    });
+    lastViewsSig = sig;
     tbody.querySelectorAll("tr").forEach((r) => r.remove());
     (data.views || []).forEach((v) => {
       const tr = document.createElement("tr");
       const ts = (v.created || "").replace("T", " ").slice(0, 19);
       const fp = v.fingerprint || {};
       const hasFp = fp.model || fp.ua || fp.cores;
+      const key = (v.created || "") + "|" + (v.ip || "");
+      tr.dataset.key = key;
       let fpCell;
       if (!hasFp) {
         // vista registrada ANTES de v0.8: la huella no existia como
@@ -224,8 +238,10 @@ function initJobPolling() {
           "<tr><td class='muted' style='padding:2px 8px'>" + k +
           "</td><td style='padding:2px 8px'>" + val + "</td></tr>"
         ).join("");
+        // restaurar el estado abierto tras el redibujo (openKeys)
+        const openAttr = openKeys.has(key) ? " open" : "";
         fpCell =
-          "<details><summary class='muted' style='cursor:pointer'>huella</summary>" +
+          "<details" + openAttr + "><summary class='muted' style='cursor:pointer'>huella</summary>" +
           "<table style='min-width:260px; font-size:11.5px'>" + fpRows + "</table>" +
           "</details>";
       }
