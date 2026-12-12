@@ -193,9 +193,8 @@ def velocity(config_id: int) -> Dict[str, float]:
     * avg_min: promedio historico por minuto desde la primera vista
     * proj_hour / proj_day: proyecciones desde el promedio historico
     """
-    import time as _time
-    cutoff_1m = _time.strftime(
-        "%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 60))
+    from .session_pool import utc_cutoff
+    cutoff_1m = utc_cutoff(seconds=60)
     with db() as conn:
         row = conn.execute(
             "SELECT COUNT(*) c FROM view_log WHERE config_id = ?"

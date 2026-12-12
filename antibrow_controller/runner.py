@@ -1110,7 +1110,10 @@ class JobRunner:
                      domains: List[str], days: int) -> bool:
         if not domains or days <= 0:
             return True
-        cutoff = int(time.time()) - days * 86400
+        # cutoff en STRING UTC (moneda de CURRENT_TIMESTAMP): el
+        # epoch INT comparaba contra texto con affinity ambigua — y
+        # hora local desplazaba la ventana el offset de la zona
+        cutoff = session_pool.utc_cutoff(days=days)
         with db() as conn:
             placeholders = ",".join("?" for _ in domains)
             row = conn.execute(

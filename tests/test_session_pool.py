@@ -1,4 +1,4 @@
-"""Banco de sesiones: FIFO por antiguedad, atomico, purga por ventana."""
+﻿"""Banco de sesiones: FIFO por antiguedad, atomico, purga por ventana."""
 
 from __future__ import annotations
 
@@ -40,8 +40,7 @@ def test_take_fifo_la_mas_vieja_primera(tmp_db):
 def test_take_expira_por_ventana_del_proveedor(tmp_db):
     _seed_pool(tmp_db, [(1, "prov-a", "us", "sid-1", "1.1.1.1", 10)])
     # envejece la fila 90 minutos: ventana 60 -> INUTILIZABLE
-    past = time.strftime("%Y-%m-%d %H:%M:%S",
-                         time.localtime(time.time() - 90 * 60))
+    past = session_pool.utc_cutoff(minutes=90)
     with db() as conn:
         conn.execute("UPDATE session_pool SET created = ?", (past,))
     assert session_pool.take_session(1, "prov-a", "us", ttl_minutes=60) is None
@@ -67,8 +66,7 @@ def test_purge_marca_expired_sin_borrar(tmp_db):
         (1, "prov-a", "us", "sid-1", "1.1.1.1", 10),
         (1, "prov-a", "us", "sid-2", "2.2.2.2", 20),
     ])
-    past = time.strftime("%Y-%m-%d %H:%M:%S",
-                         time.localtime(time.time() - 2 * 3600))
+    past = session_pool.utc_cutoff(minutes=120)
     with db() as conn:
         conn.execute("UPDATE session_pool SET created = ?", (past,))
     expired = session_pool.purge_expired({"prov-a": 60})
@@ -104,8 +102,7 @@ def test_ip_is_recent_dos_ventanas_dos_sentidos(tmp_db):
     ventana de IP unica (dias)."""
     # fila expired hace 90 min (vencida del pool, pero 'joven' en dias)
     _seed_pool(tmp_db, [(1, "prov-a", "us", "sid-viejo", "5.5.5.5", 10)])
-    past = time.strftime("%Y-%m-%d %H:%M:%S",
-                         time.localtime(time.time() - 90 * 60))
+    past = session_pool.utc_cutoff(minutes=90)
     with db() as conn:
         conn.execute(
             "UPDATE session_pool SET created = ?, status = 'expired'",
@@ -118,11 +115,10 @@ def test_ip_is_recent_dos_ventanas_dos_sentidos(tmp_db):
 
 def test_put_renace_ip_vencida_sin_duplicar_filas(tmp_db):
     """EL corazon del diseno: la IP con fila previa vencida NO usa una
-    INSERT nuevo — UPDATE de la misma fila (sid nuevo, created=now,
+    INSERT nuevo â€” UPDATE de la misma fila (sid nuevo, created=now,
     vuelve a queued). El banco queda compacto."""
     _seed_pool(tmp_db, [(1, "prov-a", "us", "sid-viejo", "4.4.4.4", 33)])
-    past = time.strftime("%Y-%m-%d %H:%M:%S",
-                         time.localtime(time.time() - 120 * 60))
+    past = session_pool.utc_cutoff(minutes=120)
     with db() as conn:
         conn.execute(
             "UPDATE session_pool SET created = ?, status = 'expired'",
@@ -157,7 +153,7 @@ def test_put_ignora_si_ya_vive_en_cola(tmp_db):
 
 
 def test_put_fila_used_es_intocable(tmp_db):
-    """Ley de no perdida: la fila que genero vista JAMAS se updatea —
+    """Ley de no perdida: la fila que genero vista JAMAS se updatea â€”
     la IP que re-entra (fuera de ventana de vistas) lo hace en fila
     nueva; la historia queda intacta."""
     _seed_pool(tmp_db, [(1, "prov-a", "us", "sid-1", "2.2.2.2", 10)])
@@ -188,8 +184,7 @@ def test_take_blindado_no_used_no_vencidas(tmp_db):
     with db() as conn:
         conn.execute("UPDATE session_pool SET status = 'used',"
                      " used_at = CURRENT_TIMESTAMP WHERE sid = 'sid-usada'")
-        past = time.strftime("%Y-%m-%d %H:%M:%S",
-                             time.localtime(time.time() - 999 * 60))
+        past = session_pool.utc_cutoff(minutes=999)
         conn.execute("UPDATE session_pool SET created = ?"
                      " WHERE sid = 'sid-vencida'", (past,))
     row = session_pool.take_session(1, "prov-a", "us", ttl_minutes=60)
@@ -241,8 +236,7 @@ def test_take_any_rescata_la_mas_vieja_de_cualquier_pais(tmp_db):
         (1, "prov-a", "us", "sid-old", "20.0.0.1", 10),
         (1, "prov-a", "mx", "sid-new", "20.0.0.2", 20),
     ])
-    past = time.strftime("%Y-%m-%d %H:%M:%S",
-                         time.localtime(time.time() - 5))
+    past = session_pool.utc_cutoff(seconds=5)
     with db() as conn:
         conn.execute("UPDATE session_pool SET created = ?"
                      " WHERE sid = 'sid-old'", (past,))
@@ -252,8 +246,7 @@ def test_take_any_rescata_la_mas_vieja_de_cualquier_pais(tmp_db):
     # vencidas y used nunca se rescatan (proveedor limpio para aislar)
     _seed_pool(tmp_db, [(1, "prov-b", "es", "sid-vencida", "20.0.0.3", 10)])
     with db() as conn:
-        past2 = time.strftime("%Y-%m-%d %H:%M:%S",
-                              time.localtime(time.time() - 999 * 60))
+        past2 = session_pool.utc_cutoff(minutes=999)
         conn.execute("UPDATE session_pool SET created = ?"
                      " WHERE sid = 'sid-vencida'", (past2,))
     assert session_pool.take_any_session(1, "prov-b", 60) is None
@@ -261,7 +254,7 @@ def test_take_any_rescata_la_mas_vieja_de_cualquier_pais(tmp_db):
 
 def test_fill_one_llena_por_deficit_no_el_saturado(tmp_db, monkeypatch):
     """El hambriento (us) se llena; el saturado (co, deficit 0) JAMAS
-    se sortea — el banco converge a la regla."""
+    se sortea â€” el banco converge a la regla."""
     import random as _random
     import antibrow_controller.runner as runner_mod
     from antibrow_controller.runner import JobRunner, _JobHandle
@@ -320,3 +313,4 @@ def test_provider_ttls_from_settings_con_defaults(tmp_db, monkeypatch):
     assert ttls["gate.nodemaven.com:8080"] == 1440
     assert ttls["gw.dataimpulse.com:823"] == 30
     assert ttls.get("prov-x", 30) == 30  # desconocido: default conservador
+

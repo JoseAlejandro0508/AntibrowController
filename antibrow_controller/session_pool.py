@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 from typing import Any, Dict, List, Optional
-
+from datetime import datetime, timezone, timedelta
 from .db import db
 
 DEFAULT_PROVIDER_TTLS = {
@@ -32,15 +32,32 @@ def _ttl_for(provider_ttls: Dict[str, int], provider_label: str) -> int:
     return int(provider_ttls.get(provider_label, 30))
 
 
-def take_session(config_id: int, provider: str, country: str,
-                 ttl_minutes: int) -> Optional[Dict[str, Any]]:
+def utc_cutoff(minutes: float = 0.0, days: float = 0.0,
+               seconds: float = 0.0) -> str:
+    """Cutoff en STRING UTC — la moneda de SQLite CURRENT_TIMESTAMP.
+
+    El bug medido: SQLite guarda created en UTC y los cutoffs se
+    armaron en HORA LOCAL -> toda ventana quedaba desplazada el
+    offset de la zona (en UTC-5: 5 horas de mas). Un solo helper para
+    que compare string-vs-string del mismo reloj, SIEMPRE.
+    """
+    delta = timedelta(minutes=minutes, days=days, seconds=seconds)
+    return (datetime.now(timezone.utc) - delta).strftime(
+        "%Y-%m-%d %H:%M:%S")
+
+
+def take_session(
+    config_id: int, provider: str, country: str, ttl_minutes: int
+) -> Optional[Dict[str, Any]]:
     """FIFO: la sesion mas VIEJA (queued, en ventana, pais+proveedor).
 
     Atomico: UPDATE ... RETURNING — concurrent-safe entre workers.
     None = banco vacio para ese (proveedor, pais) dentro de la ventana.
     """
-    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                           time.localtime(time.time() - ttl_minutes * 60))
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=ttl_minutes)).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+
     with db() as conn:
         row = conn.execute(
             "UPDATE session_pool SET status = 'used',"
@@ -51,16 +68,27 @@ def take_session(config_id: int, provider: str, country: str,
             "     AND status = 'queued' AND created >= ?"
             "   ORDER BY created ASC LIMIT 1)"
             " RETURNING sid, ip, score, created",
-            (config_id, provider, country or "", cutoff)).fetchone()
+            (config_id, provider, country or "", cutoff),
+        ).fetchone()
     if row is None:
         return None
-    return {"sid": row["sid"], "ip": row["ip"], "score": row["score"],
-            "created": row["created"]}
+    return {
+        "sid": row["sid"],
+        "ip": row["ip"],
+        "score": row["score"],
+        "created": row["created"],
+    }
 
 
-def put_session(config_id: int, provider: str, country: str,
-                sid: str, ip: str, score: float,
-                ttl_minutes: int = 30) -> str:
+def put_session(
+    config_id: int,
+    provider: str,
+    country: str,
+    sid: str,
+    ip: str,
+    score: float,
+    ttl_minutes: int = 30,
+) -> str:
     """Encola (sid, ip, score). RENACER (diseño del usuario):
 
     * ya existe fila de esa (config, ip) NO USADA y VENCIDA de la
@@ -76,8 +104,7 @@ def put_session(config_id: int, provider: str, country: str,
 
     Devuelve 'reborn' | 'created' | 'ignored'.
     """
-    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                           time.localtime(time.time() - ttl_minutes * 60))
+    cutoff = utc_cutoff(minutes=ttl_minutes)
     with db() as conn:
         row = conn.execute(
             "UPDATE session_pool SET sid = ?, provider = ?, country = ?,"
@@ -90,8 +117,8 @@ def put_session(config_id: int, provider: str, country: str,
             "     AND created < ?"
             "   ORDER BY id ASC LIMIT 1)"
             " RETURNING id",
-            (sid, provider, country or "", float(score),
-             config_id, ip, cutoff)).fetchone()
+            (sid, provider, country or "", float(score), config_id, ip, cutoff),
+        ).fetchone()
         if row is not None:
             return "reborn"
         # fila no-usada DENTRO de la ventana: ya vive en la cola — no
@@ -99,18 +126,20 @@ def put_session(config_id: int, provider: str, country: str,
         alive = conn.execute(
             "SELECT 1 FROM session_pool WHERE config_id = ? AND ip = ?"
             " AND status IN ('queued', 'expired') AND created >= ?"
-            " LIMIT 1", (config_id, ip, cutoff)).fetchone()
+            " LIMIT 1",
+            (config_id, ip, cutoff),
+        ).fetchone()
         if alive is not None:
             return "ignored"
         conn.execute(
             "INSERT INTO session_pool (config_id, provider, country,"
             " sid, ip, score, status) VALUES (?, ?, ?, ?, ?, ?, 'queued')",
-            (config_id, provider, country or "", sid, ip, float(score)))
+            (config_id, provider, country or "", sid, ip, float(score)),
+        )
         return "created"
 
 
-def ip_is_recent_anywhere(ip: str, window_days: int,
-                          ttl_minutes: int = 30) -> bool:
+def ip_is_recent_anywhere(ip: str, window_days: int, ttl_minutes: int = 30) -> bool:
     """Anti-repetida al LLENAR — DOS ventanas, DOS sentidos (diseño del
     usuario ratificado):
 
@@ -121,28 +150,31 @@ def ip_is_recent_anywhere(ip: str, window_days: int,
       (``window_days``) — la IP que generó vista no vuelve a entrar
       hasta vencerla.
     """
-    pool_cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                                time.localtime(time.time() - ttl_minutes * 60))
-    view_cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                                time.localtime(time.time() - window_days * 86400))
+    pool_cutoff = utc_cutoff(minutes=ttl_minutes)
+    view_cutoff = utc_cutoff(days=window_days)
     with db() as conn:
         # pool no-usada dentro de la ventana del proveedor
         pooled = conn.execute(
             "SELECT 1 FROM session_pool WHERE ip = ?"
             " AND status IN ('queued', 'expired') AND created >= ?"
-            " LIMIT 1", (ip, pool_cutoff)).fetchone()
+            " LIMIT 1",
+            (ip, pool_cutoff),
+        ).fetchone()
         if pooled is not None:
             return True
         # generó vista dentro de la ventana de IP única
         viewed = conn.execute(
-            "SELECT 1 FROM view_log WHERE ip = ? AND created >= ?"
-            " LIMIT 1", (ip, view_cutoff)).fetchone()
+            "SELECT 1 FROM view_log WHERE ip = ? AND created >= ?" " LIMIT 1",
+            (ip, view_cutoff),
+        ).fetchone()
         if viewed is not None:
             return True
         # usada del pool: la vista está en view_log — misma ventana
         used = conn.execute(
             "SELECT 1 FROM session_pool WHERE ip = ? AND status = 'used'"
-            " AND used_at >= ? LIMIT 1", (ip, view_cutoff)).fetchone()
+            " AND used_at >= ? LIMIT 1",
+            (ip, view_cutoff),
+        ).fetchone()
     return used is not None
 
 
@@ -151,17 +183,16 @@ def purge_expired(provider_ttls: Dict[str, int]) -> int:
     total = 0
     with db() as conn:
         rows = conn.execute(
-            "SELECT DISTINCT provider FROM session_pool"
-            " WHERE status = 'queued'").fetchall()
+            "SELECT DISTINCT provider FROM session_pool" " WHERE status = 'queued'"
+        ).fetchall()
         for row in rows:
             ttl = _ttl_for(provider_ttls, row["provider"])
-            cutoff = time.strftime(
-                "%Y-%m-%d %H:%M:%S",
-                time.localtime(time.time() - ttl * 60))
+            cutoff = utc_cutoff(minutes=ttl)
             cursor = conn.execute(
                 "UPDATE session_pool SET status = 'expired'"
                 " WHERE provider = ? AND status = 'queued' AND created < ?",
-                (row["provider"], cutoff))
+                (row["provider"], cutoff),
+            )
             total += cursor.rowcount or 0
     return total
 
@@ -172,7 +203,9 @@ def counts(config_id: int) -> Dict[str, Any]:
         rows = conn.execute(
             "SELECT provider, country, status, COUNT(*) c"
             " FROM session_pool WHERE config_id = ?"
-            " GROUP BY provider, country, status", (config_id,)).fetchall()
+            " GROUP BY provider, country, status",
+            (config_id,),
+        ).fetchall()
     by_status: Dict[str, int] = {}
     by_country: Dict[str, int] = {}
     for row in rows:
@@ -183,8 +216,9 @@ def counts(config_id: int) -> Dict[str, Any]:
     return {"by_status": by_status, "queued_by_provider_country": by_country}
 
 
-def take_any_session(config_id: int, provider: str,
-                      ttl_minutes: int) -> Optional[Dict[str, Any]]:
+def take_any_session(
+    config_id: int, provider: str, ttl_minutes: int
+) -> Optional[Dict[str, Any]]:
     """RESCATE: la sesión más vieja de CUALQUIER país (FIFO global).
 
     La usa el worker cuando el país sorteado no tiene stock: algo es
@@ -192,8 +226,7 @@ def take_any_session(config_id: int, provider: str,
     FILA manda (el sid fue probeado con SU país: otro país con ese
     sid le daría otra IP al gateway).
     """
-    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                           time.localtime(time.time() - ttl_minutes * 60))
+    cutoff = utc_cutoff(minutes=ttl_minutes)
     with db() as conn:
         row = conn.execute(
             "UPDATE session_pool SET status = 'used',"
@@ -204,17 +237,26 @@ def take_any_session(config_id: int, provider: str,
             "     AND status = 'queued' AND created >= ?"
             "   ORDER BY created ASC LIMIT 1)"
             " RETURNING sid, ip, score, country, created",
-            (config_id, provider, cutoff)).fetchone()
+            (config_id, provider, cutoff),
+        ).fetchone()
     if row is None:
         return None
-    return {"sid": row["sid"], "ip": row["ip"], "score": row["score"],
-            "country": row["country"] or "",
-            "created": row["created"]}
+    return {
+        "sid": row["sid"],
+        "ip": row["ip"],
+        "score": row["score"],
+        "country": row["country"] or "",
+        "created": row["created"],
+    }
 
 
-def deficit_by_country(provider: str, weights: Dict[str, float],
-                        target_total: int, ttl_minutes: int,
-                        config_id: int) -> Dict[str, int]:
+def deficit_by_country(
+    provider: str,
+    weights: Dict[str, float],
+    target_total: int,
+    ttl_minutes: int,
+    config_id: int,
+) -> Dict[str, int]:
     """Déficit por país: lo que FALTA, no lo que abunda (llenado
     adaptativo — el desbalance medido: co:80 vs us:8 contra 20%).
 
@@ -225,14 +267,15 @@ def deficit_by_country(provider: str, weights: Dict[str, float],
     cuando todo está cubierto — cero probes quemados en vano).
     """
     total_weight = sum(max(0.0, float(w)) for w in weights.values()) or 1.0
-    cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
-                           time.localtime(time.time() - ttl_minutes * 60))
+    cutoff = utc_cutoff(minutes=ttl_minutes)
     with db() as conn:
         rows = conn.execute(
             "SELECT country, COUNT(*) c FROM session_pool"
             " WHERE config_id = ? AND provider = ?"
             "   AND status = 'queued' AND created >= ?"
-            " GROUP BY country", (config_id, provider, cutoff)).fetchall()
+            " GROUP BY country",
+            (config_id, provider, cutoff),
+        ).fetchall()
     inventory = {(row["country"] or ""): row["c"] for row in rows}
     deficits: Dict[str, int] = {}
     for country, weight in weights.items():
@@ -252,17 +295,23 @@ def snapshot(config_id: int) -> Dict[str, Any]:
     with db() as conn:
         counts_rows = conn.execute(
             "SELECT status, COUNT(*) c FROM session_pool"
-            " WHERE config_id = ? GROUP BY status", (config_id,)).fetchall()
+            " WHERE config_id = ? GROUP BY status",
+            (config_id,),
+        ).fetchall()
         by_status = {row["status"]: row["c"] for row in counts_rows}
         queued = conn.execute(
             "SELECT sid, ip, score, provider, country, created"
             " FROM session_pool WHERE config_id = ? AND status = 'queued'"
-            " ORDER BY created ASC LIMIT 60", (config_id,)).fetchall()
+            " ORDER BY created ASC LIMIT 60",
+            (config_id,),
+        ).fetchall()
         recent = conn.execute(
             "SELECT sid, ip, score, provider, country, status,"
             " used_at, created FROM session_pool"
             " WHERE config_id = ? AND status IN ('used', 'expired')"
-            " ORDER BY id DESC LIMIT 25", (config_id,)).fetchall()
+            " ORDER BY id DESC LIMIT 25",
+            (config_id,),
+        ).fetchall()
     return {
         "by_status": by_status,
         "queued": [dict(row) for row in queued],
@@ -273,6 +322,7 @@ def snapshot(config_id: int) -> Dict[str, Any]:
 def provider_ttls_from_settings() -> Dict[str, int]:
     """Settings -> {host: minutos} con defaults verificados."""
     from . import settings as gs
+
     raw = gs.get_all().get("provider_ttls")
     out = dict(DEFAULT_PROVIDER_TTLS)
     if isinstance(raw, str):
@@ -296,8 +346,14 @@ def provider_ttls_from_settings() -> Dict[str, int]:
 
 
 __all__ = [
-    "DEFAULT_PROVIDER_TTLS", "take_session", "take_any_session",
-    "deficit_by_country", "put_session",
-    "ip_is_recent_anywhere", "purge_expired", "counts", "snapshot",
+    "DEFAULT_PROVIDER_TTLS",
+    "take_session",
+    "take_any_session",
+    "deficit_by_country",
+    "put_session",
+    "ip_is_recent_anywhere",
+    "purge_expired",
+    "counts",
+    "snapshot",
     "provider_ttls_from_settings",
 ]
