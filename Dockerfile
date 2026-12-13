@@ -24,6 +24,12 @@ FROM python:3.11-slim-bookworm
 # de sistema. Xvfb = pantalla virtual: el kernel SIEMPRE abre ventana
 # en Linux (ver entrypoint). tzdata: el ⏰ programador dispara a la
 # hora LOCAL del proceso — sin zona, la VPS corre en UTC.
+#
+# libatomic1: CAUSA RAIZ VERIFICADA del "Connection closed while reading
+# from the driver" en cada launch — el node de Playwright (driver CDP)
+# la enlaza y moria al arrancar en este slim (--no-install-recommends
+# no la trae). procps: sin ps/pkill el reaper del SDK no puede
+# verificar identidad y 'antibrow reap' jamas mata un huerfano vivo.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tzdata \
@@ -32,6 +38,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-color-emoji \
     fonts-noto-cjk \
     libasound2 \
+    libatomic1 \
+    procps \
     libatk-bridge2.0-0 \
     libatk1.0-0 \
     libatspi2.0-0 \
@@ -77,6 +85,11 @@ ENV PYTHONUNBUFFERED=1
 # los paquetes merged se importan directo desde /app (sin pip install
 # de los locales: gunicorn arranca aca y el cwd + PYTHONPATH los ven)
 ENV PYTHONPATH=/app
+# DISPLAY visible para TODO proceso del container (los jobs ya lo
+# heredaban via entrypoint; las sesiones `docker compose exec` NO —
+# y el kernel linux64 nunca va --headless: muere con "Missing X
+# server or $DISPLAY" si no la ve)
+ENV DISPLAY=:99
 
 EXPOSE 8000
 
