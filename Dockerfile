@@ -6,10 +6,15 @@
 # Sin directiva `# syntax=`: el fetch del frontend a Docker Hub se
 # cae con bloqueos regionales (403 en auth.docker.io) — el frontend
 # incorporado del daemon soporta todo lo que este build usa (contextos
-# adicionales incluidos). Y el RUN va con --network=host: el apt
-# hereda el DNS del host, que es el que sí sirve cuando hay VPN
-# (la VM de Docker no hereda el resolver de la VPN — el build moria
-# con "Temporary failure resolving deb.debian.org").
+# adicionales incluidos).
+#
+# Sin --network=host tampoco: BuildKit lo rechaza de fábrica
+# ("network.host is not allowed") y compose no puede otorgarlo. El
+# DNS del build y del runtime se fija en el daemon (Docker Desktop
+# -> Settings -> Docker Engine -> "dns") o en el dns del servicio
+# (ver compose.yaml). Medido en el equipo del usuario: con VPN
+# encendida el resolver de la VM no hereda nada — "Temporary
+# failure in name resolution" tanto en apt como en runtime.
 # ─────────────────────────────────────────────────────────────────
 FROM python:3.11-slim-bookworm
 
@@ -19,7 +24,7 @@ FROM python:3.11-slim-bookworm
 # de sistema. Xvfb = pantalla virtual: el kernel SIEMPRE abre ventana
 # en Linux (ver entrypoint). tzdata: el ⏰ programador dispara a la
 # hora LOCAL del proceso — sin zona, la VPS corre en UTC.
-RUN --network=host apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tzdata \
     xvfb \
