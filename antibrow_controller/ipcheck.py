@@ -243,8 +243,8 @@ def make_lookup(proxy_urls: list, rotate_after: int = 3,
         from ipscore import IPChecker, StaticProxyProvider
     except ImportError as exc:
         raise RuntimeError(
-            "ip check activado pero ipscore no esta instalado: "
-            "pip install -e ../IpCheckerApi ({0!r})".format(exc)) from exc
+            "ip check activado pero no se pudo importar ipscore "
+            "(paquete merged en la raiz del repo): {0!r}".format(exc)) from exc
 
     if proxy_urls:
         provider = StickyRotationProvider(proxy_urls,

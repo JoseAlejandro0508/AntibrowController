@@ -59,28 +59,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# dependencias de la web primero (capa cacheada: cambia poco)
+# dependencias de la web + las de los paquetes merged (antibrow ->
+# playwright+cryptography, ipscore -> requests+bs4+lxml). NO hace
+# falta `playwright install`: el SDK spawnea su propio fp-chromium
+# y se conecta por CDP.
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# los repos hermanos llegan como contextos adicionales del build
-# (compose: build.additional_contexts) — solo el mínimo que pide el
-# build de setuptools: .venv, .git, datos y ejemplos quedan FUERA.
-# pip resuelve el resto: antibrow -> playwright+cryptography,
-# ipscore -> requests+bs4+lxml. NO hace falta `playwright install`
-# (el SDK spawnea su propio fp-chromium y se conecta por CDP).
-COPY --from=mobile pyproject.toml README.md /src/antibrow-mobile/
-COPY --from=mobile antibrow_mobile /src/antibrow-mobile/antibrow_mobile
-COPY --from=ipcheck pyproject.toml README.md /src/IpCheckerApi/
-COPY --from=ipcheck src /src/IpCheckerApi/src
-RUN pip install --no-cache-dir /src/antibrow-mobile /src/IpCheckerApi
-
-# la app + tests (los tests van adentro: corren con DB tmp, jamás
-# tocan instance/)
+# la app entera: repo autoCONTENIDO — antibrow_controller/,
+# antibrow_mobile/ e ipscore/ viven en la raiz (merge de los tres
+# proyectos, cero repos externos). Los tests van adentro: corren con
+# DB tmp, jamas tocan instance/
 COPY . .
 RUN mkdir -p instance
 
 ENV PYTHONUNBUFFERED=1
+# los paquetes merged se importan directo desde /app (sin pip install
+# de los locales: gunicorn arranca aca y el cwd + PYTHONPATH los ven)
+ENV PYTHONPATH=/app
 
 EXPOSE 8000
 

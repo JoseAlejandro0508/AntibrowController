@@ -16,19 +16,14 @@ alineada al geoip de la IP de salida del proxy.
 ## ⚡ Cómo se arranca
 
 ```bash
-# 1. dependencias del controller
+# 1. dependencias — TODO vive en ESTE repo: antibrow_controller +
+#    antibrow_mobile + ipscore (merge de los tres proyectos)
 cd antibrow-controller
 python -m venv .venv              # (opcional: venv propio)
 .venv\Scripts\activate             # Windows
 pip install -r requirements.txt
 
-# 2. el núcleo, desde el repo hermano (editable)
-pip install -e ../antibrow-mobile
-
-# 3. el checker de IPs, desde el otro repo hermano (editable)
-pip install -e ../IpCheckerApi
-
-# 4. arrancar
+# 2. arrancar
 python run.py
 # → http://127.0.0.1:5000
 ```
@@ -55,15 +50,9 @@ linux64 en ambos lados (el SDK abstrae la plataforma).
 
 - Docker + Compose **v2.17 o superior** (en Windows: Docker Desktop
   con WSL2).
-- Los tres repos **juntos como hermanos** (no están publicados en
-  ningún paquete remoto — viajan los tres):
-
-```
-Projects/
-  antibrow-controller/   ← este repo (contexto de build)
-  antibrow-mobile/       ← contexto adicional "mobile"
-  IpCheckerApi/          ← contexto adicional "ipcheck"
-```
+- **Un solo repo**: antibrow-controller es **autocontenido** — trae
+  `antibrow_mobile/` e `ipscore/` en su raíz (el merge de los tres
+  proyectos). Subís ESTA carpeta al VPS y listo: cero repos externos.
 
 ### Arranque
 
@@ -150,9 +139,10 @@ Van con DB tmp aislada (el conftest la monkeypatchea) — jamás tocan
 | Paquete | Origen | Para qué |
 |---|---|---|
 | `flask` | PyPI | La web (factory + blueprints) |
-| `antibrow-mobile` | `pip install -e ../antibrow-mobile` | El núcleo: identidades móviles coherentes, firewall, forwarder |
-| `ipscore` | `pip install -e ../IpCheckerApi` | IP check: score de riesgo 0–100 por IP (scraper de ipscore.me con proxies rotativos propios) |
-| `pytest` | PyPI | Los 24 tests del proyecto |
+| `antibrow` | PyPI | Kernel anti-detect (fp-chromium + API estilo Playwright): identidad coherente de fábrica; baja el kernel al primer launch |
+| `antibrow_mobile` | **este repo** (`antibrow_mobile/`) | El núcleo: identidades móviles coherentes, firewall, forwarder |
+| `ipscore` | **este repo** (`ipscore/`) | IP check: score de riesgo 0–100 por IP (scraper de ipscore.me con proxies rotativos propios) |
+| `pytest` | PyPI | Los tests del proyecto |
 
 Python 3.10+. SQLite embebido (WAL) — nada que instalar de base de datos.
 
@@ -162,12 +152,14 @@ Python 3.10+. SQLite embebido (WAL) — nada que instalar de base de datos.
 
 ```
 ┌───────────────────────────────────────────────┐
-│  antibrow-controller (ESTE repo)               │
-│  Flask UI · JobRunner (N workers) · SQLite     │
-├───────────────────────────────────────────────┤
-│  antibrow-mobile (núcleo, repo hermano)        │
-│  MobileAntiBrow · kernel AntiBrow             │
-│  ipscore (repo hermano) · score de IPs        │
+│  antibrow-controller (ESTE repo, autocontenido)│
+│  antibrow_controller/  Flask UI · JobRunner · │
+│                        SQLite · scheduler      │
+│  antibrow_mobile/      núcleo: identidades     │
+│                        móviles · firewall ·    │
+│                        forwarder               │
+│  ipscore/              score de riesgo de IPs  │
+│  (pip: antibrow → kernel fp-chromium)          │
 └───────────────────────────────────────────────┘
 ```
 
@@ -413,6 +405,10 @@ antibrow_controller/
                  interrumpible, tráfico por vista, programador (30s)
   routes_web.py  dashboard, CRUD, launch/stop, ajustes, estadísticas
   routes_api.py  JSON/SVG: polling del log, stats por config, pasteles
+antibrow_mobile/  NÚCLEO merged (repo hermano absorbido): MobileAntiBrow,
+                  identidades móviles, firewall, forwarder, environments
+ipscore/          CHECKER merged (repo hermano absorbido): IPChecker,
+                  StickyRotationProvider, parser de ipscore.me
 templates/       dashboard · form seccionado · job · ajustes · stats
 static/          style.css (dark) + app.js (polling, cero build)
 tests/           33 tests: rotors, mapping, db/runner, ipcheck, stats

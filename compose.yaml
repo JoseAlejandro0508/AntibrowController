@@ -9,12 +9,6 @@ services:
   app:
     build:
       context: .
-      # Los repos hermanos no estan publicados en ningun lado: entran
-      # como contextos adicionales de BuildKit (el contexto principal
-      # se queda limpio: sin .git, .venv ni datos ajenos).
-      additional_contexts:
-        mobile: ../antibrow-mobile
-        ipcheck: ../IpCheckerApi
     image: antibrow-controller:latest
     container_name: antibrow-controller
     ports:

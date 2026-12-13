@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+*.egg-info/
 instance/
 .pytest_cache/
 *.sqlite
