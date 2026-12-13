@@ -1,8 +1,15 @@
-# syntax=docker/dockerfile:1
 # ─────────────────────────────────────────────────────────────────
 # antibrow-controller — UN entorno para VPS Linux sin GUI y para
 # Windows (Docker Desktop/WSL2): en ambos el container corre Linux,
 # así que el kernel antibrow es linux64 en todos lados.
+#
+# Sin directiva `# syntax=`: el fetch del frontend a Docker Hub se
+# cae con bloqueos regionales (403 en auth.docker.io) — el frontend
+# incorporado del daemon soporta todo lo que este build usa (contextos
+# adicionales incluidos). Y el RUN va con --network=host: el apt
+# hereda el DNS del host, que es el que sí sirve cuando hay VPN
+# (la VM de Docker no hereda el resolver de la VPN — el build moria
+# con "Temporary failure resolving deb.debian.org").
 # ─────────────────────────────────────────────────────────────────
 FROM python:3.11-slim-bookworm
 
@@ -12,7 +19,7 @@ FROM python:3.11-slim-bookworm
 # de sistema. Xvfb = pantalla virtual: el kernel SIEMPRE abre ventana
 # en Linux (ver entrypoint). tzdata: el ⏰ programador dispara a la
 # hora LOCAL del proceso — sin zona, la VPS corre en UTC.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --network=host apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tzdata \
     xvfb \

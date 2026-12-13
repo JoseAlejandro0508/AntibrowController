@@ -19,6 +19,14 @@ services:
     container_name: antibrow-controller
     ports:
       - "8000:8000"
+    # El runtime resuelve directo: gateways de proxys, ipscore.me,
+    # antibrow.com (licencia) y download.antibrow.com (kernel) los
+    # hace el container, no el navegador. Fija esto funciona aunque
+    # el DNS del daemon/VM este roto (VPN) — contingency: si la VPN
+    # tiene kill-switch y ni esto pasa, poner el DNS de la VPN.
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     env_file:
       # opcional: sin .env solo faltan API key y secret (la UI anda)
       - path: .env
